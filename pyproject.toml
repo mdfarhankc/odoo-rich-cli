@@ -66,8 +66,8 @@ Issues = "https://github.com/mdfarhankc/odoo-rich-cli/issues"
 Changelog = "https://github.com/mdfarhankc/odoo-rich-cli/blob/main/release-notes.md"
 
 [project.scripts]
-orc = "odoo_rich_cli.app:app"
-odoo-rich-cli = "odoo_rich_cli.app:app"
+orc = "odoo_rich_cli.cli:app"
+odoo-rich-cli = "odoo_rich_cli.cli:app"
 
 [dependency-groups]
 dev = [
@@ -85,6 +85,7 @@ path = "src/odoo_rich_cli/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/odoo_rich_cli"]
+exclude = ["src/odoo_rich_cli/odoo_scripts/ruff.toml"]
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -102,6 +103,8 @@ testpaths = ["tests"]
 [tool.mypy]
 python_version = "3.11"
 files = ["src/odoo_rich_cli"]
+# Payloads executed inside odoo-bin shell, where `env` and `params` are injected.
+exclude = ["src/odoo_rich_cli/odoo_scripts/"]
 strict = true
 pretty = true
 
@@ -129,9 +132,6 @@ ignore = [
     "E501",
     "B008",
 ]
-
-[tool.ruff.lint.per-file-ignores]
-"src/odoo_rich_cli/__init__.py" = ["E402"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["odoo_rich_cli"]

@@ -1,0 +1,98 @@
+from typing import Annotated
+
+import typer
+
+from odoo_rich_cli import ui
+from odoo_rich_cli.cli._common import (
+    ConfigOpt,
+    DatabaseOpt,
+    exit_if_failed,
+    finish,
+    resolve,
+    run_with_status,
+)
+from odoo_rich_cli.core import operations as ops
+from odoo_rich_cli.core.operations import ModuleAction, ModuleState
+
+app = typer.Typer(help="Install, upgrade, uninstall and inspect modules.", no_args_is_help=True)
+
+ModulesArg = Annotated[list[str], typer.Argument(help="Technical names of the modules.")]
+ModuleArg = Annotated[str, typer.Argument(help="Technical name of the module.")]
+
+
+def _module_action(
+    ctx: typer.Context,
+    action: ModuleAction,
+    label: str,
+    modules: list[str],
+    config: str | None,
+    database: str | None,
+) -> None:
+    c = resolve(ctx, config, database)
+    result = run_with_status(
+        label, c, lambda: ops.module_action(c, action, modules), target=", ".join(modules)
+    )
+    finish(result)
+
+
+@app.command()
+def install(
+    ctx: typer.Context, modules: ModulesArg, config: ConfigOpt = None, database: DatabaseOpt = None
+) -> None:
+    """Install modules. Already installed ones are skipped."""
+    _module_action(ctx, "install", "Installing", modules, config, database)
+
+
+@app.command()
+def upgrade(
+    ctx: typer.Context, modules: ModulesArg, config: ConfigOpt = None, database: DatabaseOpt = None
+) -> None:
+    """Upgrade installed modules."""
+    _module_action(ctx, "upgrade", "Upgrading", modules, config, database)
+
+
+@app.command()
+def uninstall(
+    ctx: typer.Context, modules: ModulesArg, config: ConfigOpt = None, database: DatabaseOpt = None
+) -> None:
+    """Uninstall installed modules."""
+    _module_action(ctx, "uninstall", "Uninstalling", modules, config, database)
+
+
+@app.command()
+def info(
+    ctx: typer.Context, module: ModuleArg, config: ConfigOpt = None, database: DatabaseOpt = None
+) -> None:
+    """Show details about a module."""
+    c = resolve(ctx, config, database)
+    result = run_with_status("Fetching info", c, lambda: ops.module_info(c, module), target=module)
+    exit_if_failed(result)
+    ui.render_module_info(result.data or {})
+
+
+@app.command("list")
+def list_modules(
+    ctx: typer.Context,
+    installed: Annotated[bool, typer.Option("--installed", help="Only installed modules.")] = False,
+    uninstalled: Annotated[
+        bool, typer.Option("--uninstalled", help="Only uninstalled modules.")
+    ] = False,
+    config: ConfigOpt = None,
+    database: DatabaseOpt = None,
+) -> None:
+    """List modules, optionally filtered by state."""
+    if installed and uninstalled:
+        ui.exit_with_error("Use either --installed or --uninstalled, not both.")
+    state: ModuleState = "installed" if installed else "uninstalled" if uninstalled else ""
+
+    c = resolve(ctx, config, database)
+    result = run_with_status("Listing modules", c, lambda: ops.module_list(c, state))
+    exit_if_failed(result)
+    ui.render_module_list(result.data or [], result.message)
+
+
+@app.command("update-list")
+def update_list(ctx: typer.Context, config: ConfigOpt = None, database: DatabaseOpt = None) -> None:
+    """Refresh the list of available modules from the addons paths."""
+    c = resolve(ctx, config, database)
+    finish(run_with_status("Updating module list", c, lambda: ops.update_list(c)))
