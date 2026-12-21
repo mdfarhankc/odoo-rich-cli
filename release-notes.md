@@ -2,43 +2,37 @@
 
 ## 0.1.0 (Unreleased)
 
-First release. A Rich-powered CLI for everyday Odoo development tasks — manage modules, scaffold code, run the server, and handle crons without writing ORM scripts in `odoo shell`.
+First release. A Rich-powered CLI for everyday Odoo development on Odoo 14 and later.
 
 ### Commands
 
-- **Server**: `run` — launches `odoo-bin` with cfg + db from `odoo.conf`. Extra flags pass through (e.g. `orc run --dev all -u sale -- --workers=0`).
-- **Modules**: `install`, `upgrade`, `uninstall`, `update-list`, `info`, `list`.
-- **Databases**: `db list`, `db backup`, `db restore`, `db duplicate`, `db drop` — wraps Odoo's own `service.db` functions; refuses to drop the connected DB.
-- **Maintenance**: `clear-assets`, `reset-password`.
-- **Crons**: `cron-list`, `cron-toggle`, `cron-on`, `cron-off`.
-- **Development**: `scaffold` (module skeleton generator), `shell-exec` (run an arbitrary `.py` through `odoo shell`).
+- **Server**: `run` (extra flags pass through to odoo-bin), `shell` (interactive odoo-bin shell).
+- **Modules**: `module install|upgrade|uninstall` with several modules per call, `module info`, `module list`, `module update-list`. Names and states are checked before anything changes.
+- **Tests**: `test` runs `--test-enable --stop-after-init` for the given modules, with `--tags` and `--install`, and returns odoo-bin's exit code.
+- **Databases**: `db list|backup|restore|duplicate|drop`, using Odoo's own database service. Respects `list_db`; refuses to drop the connected database.
+- **Scheduled actions**: `cron list|toggle|off`. `off` reports the IDs it disabled.
+- **Maintenance**: `assets clear` (only compiled bundles, never website editor customizations), `user reset-password` (hidden prompt).
+- **Development**: `exec` (run a script in odoo-bin shell, traceback on failure), `scaffold` (wraps `odoo-bin scaffold`, validates the name).
+- **Code quality**: `fmt` (ruff format, Python target matched to the Odoo version), `lint` (pylint-odoo for the detected version), `init` (`.orc.toml`, plus `ruff.toml` and `.pre-commit-config.yaml` with `--pre-commit`). Tools run through `uvx` at pinned versions.
+- **Diagnostics**: `doctor` checks the project, Odoo version, Python, odoo.conf, addons paths, PostgreSQL and uv.
+- **Interactive menu**: run `orc` with no command. It prompts for arguments and runs the same commands as the CLI.
 
-### Interactive menu
+### Project handling
 
-- Run `orc` with no arguments for a Rich UI organised into managers — Module / Database / Asset / User / Cron / Dev Tools — each with its own sub-menu. `Run` is a top-level direct action.
-- ASCII banner, "Connected" config status panel, sensible Ctrl+C handling.
+- `.orc.toml` project settings (config, database, odoo-bin location, Python, custom addons), found from any subfolder.
+- odoo-bin runs under the project's own Python: `.orc.toml`, then `$VIRTUAL_ENV`, then `./.venv` or `./venv`, then orc's own Python if it has Odoo's dependencies. orc can be installed once with `uv tool install` and used with every project, including Odoo 14 on Python 3.6 to 3.8.
+- `-c` and `-d` work before or after the command name.
+- Odoo version detected from `odoo/release.py`.
 
-### CLI ergonomics
+### Reliability
 
-- Short command name: `orc`. The full `odoo-rich-cli` is also installed as an alias, so `uvx odoo-rich-cli` works without `--from`.
-- Global `-c` / `-d` flags work at the top level and on every subcommand.
-- Embed helper: `from odoo_rich_cli import run` lets you drop a `cli.py` in your project root and pre-configure defaults.
+- Inputs reach Odoo as JSON data, never formatted into code.
+- Scripts in odoo-bin shell run unmodified; results that are not JSON serializable are converted or reported clearly.
+- UTF-8 for all odoo-bin I/O, including on Windows.
+- No timeouts that could stop a module install halfway; Ctrl+C stops a command.
+- Odoo messages are shown as plain text, never interpreted as Rich markup.
 
-### Project-aware behaviour
+### Packaging
 
-- Requires an `odoo-bin` file in the current directory; exits with a clear error otherwise.
-- `odoo-bin` is invoked under `$VIRTUAL_ENV/python` when an odoo venv is activated, falling back to `sys.executable`. Makes `uv tool install` / `uvx` cooperate with the user's odoo venv.
-- Database is required: orc fails fast if neither `db_name` in `odoo.conf` nor `-d` is provided.
-- Wrapped scripts preflight `env` and surface "No database loaded" instead of a confusing `NameError`.
-
-### Packaging & typing
-
-- Source layout: `src/odoo_rich_cli/`.
-- Fully typed (`py.typed` ships in the wheel; `mypy strict = true` passes clean).
-- Python 3.10+. Dependencies: `rich >= 13.0.0`, `typer >= 0.9.0`.
-- Hatchling build backend; version is read dynamically from `__init__.py`.
-
-### Dev tooling
-
-- Ruff + mypy configured via `[dependency-groups]`. Run with `uv run ruff check`, `uv run mypy`.
-- Dependabot configured for `uv` and `github-actions` ecosystems, weekly.
+- Python 3.11+. Dependencies: `rich >= 15`, `typer >= 0.29`.
+- Fully typed (`py.typed`, `mypy --strict`). CI on Linux, macOS and Windows with Python 3.11 to 3.15.

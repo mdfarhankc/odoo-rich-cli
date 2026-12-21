@@ -5,81 +5,65 @@ Thanks for your interest in contributing. This is a small developer tool, so the
 ## Getting started
 
 1. Fork the repository on GitHub.
-2. Clone your fork:
+2. Clone your fork and create a branch off `main`:
 
 ```bash
-git clone https://github.com/<your-username>/odoo_rich_cli.git
-cd odoo_rich_cli
-```
-
-3. Create a branch off `main`:
-
-```bash
+git clone https://github.com/<your-username>/odoo-rich-cli.git
+cd odoo-rich-cli
 git checkout -b my-feature main
 ```
 
-## Setting up the dev environment
+## Development environment
 
-This project uses [uv](https://github.com/astral-sh/uv) for dependency management.
-
-1. Activate your Odoo virtualenv (the CLI needs Odoo's dependencies at runtime).
-2. Install the package in editable mode:
+The project uses [uv](https://docs.astral.sh/uv/).
 
 ```bash
-pip install -e .
-# or
-uv pip install -e .
+uv sync --group dev
 ```
 
-Editable mode means your code changes take effect immediately without reinstalling.
-
-## Running and testing locally
-
-You need a working Odoo instance with a PostgreSQL database and an `odoo.conf` file.
+orc does not need Odoo installed in its own environment: it runs `odoo-bin` with the Odoo project's Python. To try your changes against a real project:
 
 ```bash
-# Verify the CLI loads
-odoo-cli --help
-
-# Test interactive mode
-odoo-cli
-
-# Test direct commands against your database
-odoo-cli install -m sale
-odoo-cli upgrade -m sale
-odoo-cli uninstall -m sale
+cd /path/to/odoo-project
+uv run --project /path/to/odoo-rich-cli orc doctor
 ```
 
-See the README's "Testing locally" section for more detail.
+## Checks
 
-## Code style
+All of these run in CI and must pass:
 
-There is no linter or formatter configured. Just write clean, readable Python:
+```bash
+uv run ruff check
+uv run ruff format --check
+uv run mypy
+uv run pytest
+```
 
-- Keep functions short and focused.
-- Use type hints where practical (compatible with Python 3.7+).
-- Follow existing patterns in the codebase.
-- No unused imports or dead code.
+The test suite uses a fake `odoo-bin` (see `tests/conftest.py`) that behaves like `odoo-bin shell`, so it needs neither Odoo nor PostgreSQL.
 
-## Submitting a pull request
+## Code guidelines
 
-1. Make sure your branch is up to date with `main`.
-2. Write clear, descriptive commit messages.
-3. Open a pull request against `main`.
-4. Describe what your change does and why.
+- Follow the existing structure: Typer commands in `cli/`, logic in `core/`, code that runs inside Odoo in `odoo_scripts/`.
+- Files in `odoo_scripts/` run on the Odoo project's Python, which is 3.6 for Odoo 14. Keep them to Python 3.6 syntax and standard library, read inputs from `params`, and set `_result`. A test checks every script parses for the oldest supported version.
+- Use only Odoo APIs that exist in every supported version (14.0 and later), and check behavior in the Odoo source for each version.
+- Show text that comes from Odoo or the user with `rich.text.Text` or `rich.markup.escape`, never as raw markup.
+- Add tests for new behavior.
 
-Keep PRs small and focused on a single change when possible.
+## Pull requests
+
+1. Keep each pull request focused on one change.
+2. Write clear commit messages.
+3. Describe what changed and why.
 
 ## Reporting bugs
 
-Open an issue and include:
+Open an issue with:
 
-- Steps to reproduce the problem.
+- Steps to reproduce.
 - The error message or unexpected behavior.
-- Your Odoo version (14, 15, 16, 17, 18, ...).
-- Your Python version.
-- Your OS.
+- The output of `orc doctor`.
+- Your Odoo version, Python version and OS.
 
 ## Feature requests
 
-Feature requests are welcome. Open an issue describing the use case and what you'd like to see. Discussion before implementation helps avoid wasted effort.
+Open an issue describing the use case. Discussion before implementation helps avoid wasted effort.
