@@ -1,6 +1,6 @@
 # Odoo Rich CLI
 
-A Rich-powered CLI for everyday Odoo development: run the server, manage modules and databases, run tests, and keep code formatted, without writing ORM scripts in `odoo-bin shell`.
+A command-line tool for everyday Odoo development: run the server, manage modules and databases, run tests, and keep code formatted, without writing ORM scripts in `odoo-bin shell`.
 
 Works with **Odoo 14 and later**. orc itself needs **Python 3.11+**, but it runs `odoo-bin` with each project's own Python, so Odoo 14 projects on Python 3.6 to 3.8 work too.
 
@@ -27,7 +27,7 @@ uvx odoo-rich-cli --help
 ```bash
 cd ~/projects/my-odoo        # the folder with odoo-bin and odoo.conf
 orc doctor                   # check that orc finds everything
-orc                          # interactive menu
+orc                          # list all commands
 orc module install sale      # or run any command directly
 ```
 
@@ -35,7 +35,6 @@ orc module install sale      # or run any command directly
 
 | Command | Description |
 |---|---|
-| `orc` | Interactive menu |
 | `orc run [odoo-bin args]` | Start the server; extra arguments go to odoo-bin |
 | `orc shell` | Interactive `odoo-bin shell` on the configured database |
 | `orc exec FILE` | Run a Python script inside odoo-bin shell |
@@ -206,8 +205,7 @@ src/odoo_rich_cli/
 │   ├── runner.py     runs scripts in odoo-bin shell and odoo-bin itself
 │   └── operations.py one function per Odoo operation
 ├── odoo_scripts/     scripts executed inside odoo-bin shell (Python 3.6 compatible)
-├── menu.py           interactive menu, built on the CLI commands
-└── ui.py             Rich output
+└── ui.py             terminal output (plain lines and tables)
 ```
 
 ## Changelog

@@ -3,7 +3,6 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from rich.markup import escape
 
 from odoo_rich_cli import ui
 from odoo_rich_cli.cli._common import (
@@ -31,7 +30,7 @@ def _conn_args(c: Context) -> list[str]:
 
 def _exit_with_code(code: int) -> None:
     if code == CANCELLED:
-        ui.console.print("[dim]  Stopped.[/]")
+        ui.console.print("Stopped.", style="dim")
         return
     if code != 0:
         raise typer.Exit(code)
@@ -144,7 +143,7 @@ def scaffold(
     code = run_attached(project, python, args)
     if code != 0:
         ui.exit_with_error(f"odoo-bin scaffold failed (exit code {code}).")
-    ui.show_success(f"Module created at [bold]{escape(str(dest / name))}[/]", title="Scaffolded")
+    ui.show_success(f"Module created at {dest / name}")
 
 
 def register(app: typer.Typer) -> None:

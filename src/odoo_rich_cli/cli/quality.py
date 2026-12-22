@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from rich.markup import escape
+from rich.text import Text
 
 from odoo_rich_cli import ui
 from odoo_rich_cli.core.odoo_conf import ODOO_CONF
@@ -72,7 +72,10 @@ def fmt(
         bool, typer.Option("--check", help="Only report files that would change.")
     ] = False,
 ) -> None:
-    """Format Python code with ruff (formatting only, never import changes)."""
+    """Format Python code with ruff.
+
+    Formatting only: imports are never sorted or removed.
+    """
     project = _project()
     target = python_target(_odoo_version(project))
     failed = False
@@ -115,7 +118,7 @@ def init(
         ),
     ] = None,
 ) -> None:
-    """Create .orc.toml, and optionally formatting/lint config for a custom addons repo."""
+    """Create .orc.toml (and lint/format config with --pre-commit)."""
     project = _project()
     files = {project.root / PROJECT_FILE: ORC_TEMPLATE.format(config=ODOO_CONF)}
 
@@ -135,10 +138,10 @@ def init(
 
     for path, content in files.items():
         if path.exists():
-            ui.console.print(f"  [yellow]Skipped[/] {escape(str(path))} (already exists)")
+            ui.console.print(Text.assemble(("Skipped ", "yellow"), f"{path} (already exists)"))
             continue
         path.write_text(content, encoding="utf-8")
-        ui.console.print(f"  [green]Created[/] {escape(str(path))}")
+        ui.console.print(Text.assemble(("Created ", "green"), str(path)))
 
 
 def register(app: typer.Typer) -> None:
@@ -157,9 +160,7 @@ def _project() -> Project:
 def _odoo_version(project: Project) -> int | None:
     version = odoo_version(project)
     if version is None:
-        ui.console.print(
-            "[yellow]  Could not detect the Odoo version; assuming the oldest supported.[/]"
-        )
+        ui.show_warning("Could not detect the Odoo version; assuming the oldest supported.")
     return version
 
 

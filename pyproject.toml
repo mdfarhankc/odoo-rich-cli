@@ -1,7 +1,7 @@
 [project]
 name = "odoo-rich-cli"
 dynamic = ["version"]
-description = "A Rich-powered CLI for everyday Odoo development tasks."
+description = "Everyday Odoo development tasks from the command line."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

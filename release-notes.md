@@ -2,7 +2,7 @@
 
 ## 0.1.0 (Unreleased)
 
-First release. A Rich-powered CLI for everyday Odoo development on Odoo 14 and later.
+First release. A command-line tool for everyday Odoo development on Odoo 14 and later.
 
 ### Commands
 
@@ -15,7 +15,7 @@ First release. A Rich-powered CLI for everyday Odoo development on Odoo 14 and l
 - **Development**: `exec` (run a script in odoo-bin shell, traceback on failure), `scaffold` (wraps `odoo-bin scaffold`, validates the name).
 - **Code quality**: `fmt` (ruff format, Python target matched to the Odoo version), `lint` (pylint-odoo for the detected version), `init` (`.orc.toml`, plus `ruff.toml` and `.pre-commit-config.yaml` with `--pre-commit`). Tools run through `uvx` at pinned versions.
 - **Diagnostics**: `doctor` checks the project, Odoo version, Python, odoo.conf, addons paths, PostgreSQL and uv.
-- **Interactive menu**: run `orc` with no command. It prompts for arguments and runs the same commands as the CLI.
+- **Plain output**: one line per result, errors as `Error: ...` on stderr, borderless tables for lists, plain `--help`. `orc` with no command lists the commands.
 
 ### Project handling
 

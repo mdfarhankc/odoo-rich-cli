@@ -6,7 +6,6 @@ from unittest.mock import patch
 import pytest
 from typer.testing import CliRunner
 
-from odoo_rich_cli import menu
 from odoo_rich_cli.cli import app
 from odoo_rich_cli.core.context import Context
 from odoo_rich_cli.core.runner import ShellResult
@@ -256,18 +255,31 @@ def test_doctor_outside_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert "Not an Odoo project" in result.output
 
 
-# --- menu ---
+# --- plain output ---
+
+BOX_CHARS = set("\u256d\u2500\u2502\u250c+")
 
 
-def test_menu_survives_usage_errors(project: Path) -> None:
-    menu._invoke(["module", "info"], [])  # missing argument: must not exit the menu
+def test_no_command_prints_plain_help() -> None:
+    result = invoke()
+    assert "Usage: orc" in result.output
+    assert "module" in result.output
+    assert not BOX_CHARS & set(result.output.splitlines()[0])
 
 
-def test_menu_runs_cli_commands_with_global_options(project: Path) -> None:
-    seen, fake = capture_ctx()
-    with patch("odoo_rich_cli.cli.module.ops.module_list", fake):
-        menu._invoke(["module", "list"], ["-d", "picked"])
-    assert seen[0].database == "picked"
+def test_errors_are_one_plain_line(project: Path) -> None:
+    result = invoke("module", "list", "--installed", "--uninstalled")
+    assert result.exit_code == 1
+    assert result.output.strip() == "Error: Use either --installed or --uninstalled, not both."
+
+
+def test_success_is_one_plain_line(project: Path) -> None:
+    with patch(
+        "odoo_rich_cli.cli.module.ops.module_action",
+        return_value=ShellResult(True, "sale installed."),
+    ):
+        result = invoke("module", "install", "sale")
+    assert result.output.strip() == "sale installed."
 
 
 def test_fmt_leaves_no_cache_and_targets_odoo_python(project: Path) -> None:

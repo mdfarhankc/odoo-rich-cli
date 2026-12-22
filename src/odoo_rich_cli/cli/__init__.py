@@ -5,12 +5,14 @@ import typer
 from odoo_rich_cli import __version__, ui
 from odoo_rich_cli.cli import assets, cron, db, dev, doctor, module, quality, user
 from odoo_rich_cli.cli._common import ConfigOpt, DatabaseOpt, RootOptions
-from odoo_rich_cli.core.project import ProjectError, find_project
 
+# rich_markup_mode=None gives plain Click help and errors; sub-groups inherit it.
 app = typer.Typer(
     name="orc",
-    help="A Rich-powered CLI for everyday Odoo development tasks.",
-    no_args_is_help=False,
+    help="Everyday Odoo development tasks from the command line.",
+    no_args_is_help=True,
+    rich_markup_mode=None,
+    pretty_exceptions_enable=False,
 )
 
 app.add_typer(module.app, name="module")
@@ -29,7 +31,7 @@ def _version(value: bool) -> None:
         raise typer.Exit()
 
 
-@app.callback(invoke_without_command=True)
+@app.callback()
 def main(
     ctx: typer.Context,
     config: ConfigOpt = None,
@@ -41,16 +43,4 @@ def main(
         ),
     ] = False,
 ) -> None:
-    """Run without a command to open the interactive menu."""
     ctx.obj = RootOptions(config=config, database=database)
-    if ctx.invoked_subcommand is not None:
-        return
-
-    try:
-        find_project()
-    except ProjectError as e:
-        ui.exit_with_error(str(e))
-
-    from odoo_rich_cli.menu import interactive_menu
-
-    interactive_menu(config, database)
