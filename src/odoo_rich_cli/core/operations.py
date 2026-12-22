@@ -1,7 +1,11 @@
+import base64
 from collections.abc import Sequence
+from dataclasses import replace
+from pathlib import Path
 from typing import Literal
 
 from odoo_rich_cli.core.context import Context
+from odoo_rich_cli.core.project import ProjectError
 from odoo_rich_cli.core.runner import ShellResult, load_script, run_script
 
 ModuleAction = Literal["install", "upgrade", "uninstall"]
@@ -15,6 +19,25 @@ def module_action(ctx: Context, action: ModuleAction, modules: Sequence[str]) ->
 
 def module_states(ctx: Context, modules: Sequence[str]) -> ShellResult:
     return run_script(ctx, load_script("module_states"), {"modules": list(modules)})
+
+
+def i18n_check(
+    ctx: Context, modules: Sequence[str], langs: Sequence[str], *, require_active: bool
+) -> ShellResult:
+    params = {"modules": list(modules), "langs": list(langs), "require_active": require_active}
+    return run_script(ctx, load_script("i18n_check"), params)
+
+
+def i18n_import(
+    ctx: Context, content: bytes, file_format: str, lang: str, *, overwrite: bool
+) -> ShellResult:
+    params = {
+        "content": base64.b64encode(content).decode("ascii"),
+        "format": file_format,
+        "lang": lang,
+        "overwrite": overwrite,
+    }
+    return run_script(ctx, load_script("i18n_import"), params)
 
 
 def module_info(ctx: Context, module: str) -> ShellResult:
@@ -60,15 +83,36 @@ def db_list(ctx: Context) -> ShellResult:
     return run_script(ctx, load_script("db_list"), needs_env=False)
 
 
-def db_backup(ctx: Context, name: str, output: str) -> ShellResult:
-    return run_script(
-        ctx, load_script("db_backup"), {"name": name, "output": output}, needs_env=False
+def db_backup(ctx: Context, name: str, dest: Path) -> ShellResult:
+    temp = ctx.backend.temp_path(".zip")
+    result = run_script(
+        ctx, load_script("db_backup"), {"name": name, "output": temp}, needs_env=False
     )
+    if not result.success:
+        ctx.backend.remove(temp)
+        return result
+    try:
+        ctx.backend.copy_out(temp, dest)
+    except (OSError, ProjectError) as e:
+        return ShellResult(False, f"Backup created but could not be saved to {dest}: {e}")
+    return ShellResult(True, f"Database '{name}' backed up to {dest}.")
 
 
-def db_restore(ctx: Context, name: str, source: str, *, copy: bool) -> ShellResult:
-    params = {"name": name, "input": source, "copy": copy}
-    return run_script(ctx, load_script("db_restore"), params, needs_env=False)
+def db_restore(ctx: Context, name: str, source: Path, *, copy: bool) -> ShellResult:
+    try:
+        path = ctx.backend.copy_in(source)
+    except ProjectError as e:
+        return ShellResult(False, str(e))
+    try:
+        params = {"name": name, "input": path, "copy": copy}
+        result = run_script(ctx, load_script("db_restore"), params, needs_env=False)
+    finally:
+        ctx.backend.remove(path)
+    return (
+        replace(result, message=f"Database '{name}' restored from {source}.")
+        if result.success
+        else result
+    )
 
 
 def db_duplicate(ctx: Context, source: str, target: str) -> ShellResult:

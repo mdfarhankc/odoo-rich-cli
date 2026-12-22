@@ -20,6 +20,8 @@ DatabaseOpt = Annotated[
     typer.Option("--database", "-d", help="Database name (overrides .orc.toml and odoo.conf)."),
 ]
 
+JsonOpt = Annotated[bool, typer.Option("--json", help="Print the result as JSON.")]
+
 
 @dataclass(frozen=True)
 class RootOptions:
@@ -60,11 +62,3 @@ def finish(result: ShellResult, *, show_traceback: bool = False) -> None:
 def exit_if_failed(result: ShellResult) -> None:
     if not result.success:
         finish(result)
-
-
-def require_db_management(ctx: Context) -> None:
-    # odoo.service.db raises AccessDenied for these operations when list_db is off.
-    if not ctx.conf.list_db:
-        ui.exit_with_error(
-            f"Database management is disabled (list_db = False in {ctx.conf.path.name})."
-        )

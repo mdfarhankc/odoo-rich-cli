@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -97,13 +98,6 @@ def test_db_drop_refuses_connected_database(project: Path) -> None:
     assert "connects to" in result.output
 
 
-def test_db_commands_respect_list_db(project: Path) -> None:
-    (project / "odoo.conf").write_text("[options]\ndb_name = x\nlist_db = False\n")
-    result = invoke("db", "backup", "x")
-    assert result.exit_code == 1
-    assert "list_db" in result.output
-
-
 def test_db_list_works_without_database(project: Path) -> None:
     (project / "odoo.conf").write_text("[options]\n")
     with patch("odoo_rich_cli.cli.db.ops.db_list", return_value=ShellResult(True, "1", ["a"])):
@@ -114,7 +108,7 @@ def test_db_list_works_without_database(project: Path) -> None:
 def test_db_backup_uses_absolute_output(project: Path) -> None:
     with patch("odoo_rich_cli.cli.db.ops.db_backup", return_value=OK) as backup:
         invoke("db", "backup", "test_db", "-o", "out.zip")
-    assert backup.call_args.args[2] == str(project / "out.zip")
+    assert backup.call_args.args[2] == project / "out.zip"
 
 
 # --- users ---
@@ -291,3 +285,23 @@ def test_fmt_leaves_no_cache_and_targets_odoo_python(project: Path) -> None:
     args = uvx.call_args.args[0]
     assert args[:3] == ["ruff@0.17.8", "format", "--no-cache"]
     assert args[args.index("--target-version") + 1] == "py310"  # Odoo 17 fixture
+
+
+def test_json_output_is_clean_utf8(project: Path) -> None:
+    rows = [{"technical_name": "sale", "name": "مبيعات", "state": "installed", "version": "1"}]
+    with patch(
+        "odoo_rich_cli.cli.module.ops.module_list",
+        return_value=ShellResult(True, "1 module(s) found.", data=rows),
+    ):
+        result = runner.invoke(app, ["module", "list", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout_bytes.decode("utf-8")) == rows
+
+
+def test_json_errors_stay_on_stderr(project: Path) -> None:
+    failed = ShellResult(False, "Module 'x' not found in the database.")
+    with patch("odoo_rich_cli.cli.module.ops.module_info", return_value=failed):
+        result = runner.invoke(app, ["module", "info", "x", "--json"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "Error: Module 'x' not found" in result.stderr

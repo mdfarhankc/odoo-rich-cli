@@ -6,6 +6,7 @@ from odoo_rich_cli import ui
 from odoo_rich_cli.cli._common import (
     ConfigOpt,
     DatabaseOpt,
+    JsonOpt,
     exit_if_failed,
     finish,
     resolve,
@@ -61,12 +62,19 @@ def uninstall(
 
 @app.command()
 def info(
-    ctx: typer.Context, module: ModuleArg, config: ConfigOpt = None, database: DatabaseOpt = None
+    ctx: typer.Context,
+    module: ModuleArg,
+    config: ConfigOpt = None,
+    database: DatabaseOpt = None,
+    as_json: JsonOpt = False,
 ) -> None:
     """Show details about a module."""
     c = resolve(ctx, config, database)
     result = run_with_status("Fetching info", c, lambda: ops.module_info(c, module), target=module)
     exit_if_failed(result)
+    if as_json:
+        ui.print_json(result.data or {})
+        return
     ui.render_module_info(result.data or {})
 
 
@@ -79,6 +87,7 @@ def list_modules(
     ] = False,
     config: ConfigOpt = None,
     database: DatabaseOpt = None,
+    as_json: JsonOpt = False,
 ) -> None:
     """List modules, optionally filtered by state."""
     if installed and uninstalled:
@@ -88,6 +97,9 @@ def list_modules(
     c = resolve(ctx, config, database)
     result = run_with_status("Listing modules", c, lambda: ops.module_list(c, state))
     exit_if_failed(result)
+    if as_json:
+        ui.print_json(result.data or [])
+        return
     ui.render_module_list(result.data or [], result.message)
 
 

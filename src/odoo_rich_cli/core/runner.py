@@ -1,13 +1,15 @@
 import json
-import os
 import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
 
+from odoo_rich_cli.core.backend import child_env, explain_docker_failure
 from odoo_rich_cli.core.context import Context
-from odoo_rich_cli.core.project import Interpreter, Project
+from odoo_rich_cli.core.project import ProjectError
 
 SENTINEL = "__ORC_RESULT__:"
 FAILURE_TAIL_LINES = 20
@@ -66,10 +68,6 @@ def build_wrapper(payload: str, params: Mapping[str, Any], *, needs_env: bool) -
     )
 
 
-def odoo_command(project: Project, python: Interpreter, *args: str) -> list[str]:
-    return [str(python.path), str(project.odoo_bin), *args]
-
-
 def run_script(
     ctx: Context,
     payload: str,
@@ -77,32 +75,64 @@ def run_script(
     *,
     needs_env: bool = True,
 ) -> ShellResult:
-    args = ["shell", "-c", str(ctx.conf.path), "--no-http"]
+    args = ["shell", *ctx.backend.config_args(), "--no-http"]
     if ctx.database:
         args += ["-d", ctx.database]
 
-    proc = subprocess.run(
-        odoo_command(ctx.project, ctx.python, *args),
-        input=build_wrapper(payload, params or {}, needs_env=needs_env),
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=ctx.project.root,
-        env=_child_env(),
-    )
-    return parse_output(proc.stdout, proc.stderr, proc.returncode)
+    cmd = ctx.backend.command(args)
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=build_wrapper(payload, params or {}, needs_env=needs_env),
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=ctx.backend.cwd,
+            env=child_env(),
+        )
+    except FileNotFoundError:
+        return ShellResult(False, f"Cannot run {cmd[0]}: not found.")
+    result = parse_output(proc.stdout, proc.stderr, proc.returncode)
+    if not result.success and (hint := explain_docker_failure(proc.stderr)):
+        return ShellResult(False, hint)
+    return result
 
 
 def run_odoo(ctx: Context, args: Sequence[str]) -> int:
-    return run_attached(ctx.project, ctx.python, args)
+    """Run Odoo attached to the terminal. Returns its exit code."""
+    tty = sys.stdin.isatty() and sys.stdout.isatty()
+    return run_command(ctx.backend.command(args, tty=tty), ctx.backend.cwd)
 
 
-def run_attached(project: Project, python: Interpreter, args: Sequence[str]) -> int:
-    """Run odoo-bin attached to the terminal. Returns its exit code, 130 on Ctrl+C."""
+def run_captured(ctx: Context, args: Sequence[str]) -> tuple[int, str]:
+    """Run Odoo with output captured. Returns (exit code, stdout and stderr)."""
+    cmd = ctx.backend.command(args)
     try:
-        return subprocess.run(
-            odoo_command(project, python, *args), cwd=project.root, env=_child_env()
-        ).returncode
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=ctx.backend.cwd,
+            env=child_env(),
+        )
+    except FileNotFoundError:
+        raise ProjectError(f"Cannot run {cmd[0]}: not found.") from None
+    if proc.returncode != 0 and (hint := explain_docker_failure(proc.stderr)):
+        raise ProjectError(hint)
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def tail(output: str, lines: int = FAILURE_TAIL_LINES) -> str:
+    return "\n".join(output.strip().splitlines()[-lines:])
+
+
+def run_command(cmd: Sequence[str], cwd: Path) -> int:
+    """Run a command attached to the terminal. Returns its exit code, 130 on Ctrl+C."""
+    try:
+        return subprocess.run(list(cmd), cwd=cwd, env=child_env()).returncode
+    except FileNotFoundError:
+        raise ProjectError(f"Cannot run {cmd[0]}: not found.") from None
     except KeyboardInterrupt:
         return 130
 
@@ -128,7 +158,3 @@ def parse_output(stdout: str, stderr: str, return_code: int) -> ShellResult:
         success=False,
         message=tail or f"odoo-bin exited with code {return_code} and produced no result.",
     )
-
-
-def _child_env() -> dict[str, str]:
-    return {**os.environ, "PYTHONIOENCODING": "utf-8"}

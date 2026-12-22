@@ -1,6 +1,6 @@
 # Odoo Rich CLI
 
-A command-line tool for everyday Odoo development: run the server, manage modules and databases, run tests, and keep code formatted, without writing ORM scripts in `odoo-bin shell`.
+A command-line tool for everyday Odoo development: run the server, manage modules, databases and translations, run tests, and keep code formatted, without writing ORM scripts in `odoo-bin shell`. Works with local checkouts and with Odoo in Docker.
 
 Works with **Odoo 14 and later**. orc itself needs **Python 3.11+**, but it runs `odoo-bin` with each project's own Python, so Odoo 14 projects on Python 3.6 to 3.8 work too.
 
@@ -25,10 +25,10 @@ uvx odoo-rich-cli --help
 ## Quick start
 
 ```bash
-cd ~/projects/my-odoo        # the folder with odoo-bin and odoo.conf
-orc doctor                   # check that orc finds everything
-orc                          # list all commands
-orc module install sale      # or run any command directly
+cd ~/projects/my-odoo        # the folder with odoo-bin (or a compose file)
+orc init                     # detect the Python env, database or Docker service
+orc doctor                   # check that everything works
+orc module install sale      # run any command; `orc` alone lists them
 ```
 
 ## Commands
@@ -40,26 +40,32 @@ orc module install sale      # or run any command directly
 | `orc exec FILE` | Run a Python script inside odoo-bin shell |
 | `orc test MODULE... [--tags T] [--install]` | Run module tests |
 | `orc scaffold NAME [--path P] [--template T]` | Create a module with `odoo-bin scaffold` |
-| `orc doctor` | Check the project, Python, odoo.conf and PostgreSQL |
+| `orc doctor [--json]` | Check Python, odoo.conf, PostgreSQL, database version, wkhtmltopdf, port |
 | `orc module install\|upgrade\|uninstall MODULE...` | Change modules (several at once) |
-| `orc module info MODULE` | State, version, dependencies, dependents |
-| `orc module list [--installed\|--uninstalled]` | List modules |
+| `orc module info MODULE [--json]` | State, version, dependencies, dependents |
+| `orc module list [--installed\|--uninstalled] [--json]` | List modules |
 | `orc module update-list` | Refresh the module list from the addons paths |
-| `orc db list` | Databases on the server |
+| `orc db list [--json]` | Databases on the server |
 | `orc db backup NAME [-o FILE]` | Back up a database with its filestore |
 | `orc db restore NAME FILE [--copy]` | Restore a backup |
 | `orc db duplicate SOURCE TARGET` | Copy a database |
+| `orc db neutralize NAME [-y]` | Make a production copy safe (Odoo 16+, asks first) |
 | `orc db drop NAME [-y]` | Drop a database (asks first) |
-| `orc cron list` | All scheduled actions |
+| `orc cron list [--json]` | All scheduled actions |
 | `orc cron toggle ID` | Switch one scheduled action on or off |
 | `orc cron off` | Disable every active scheduled action |
 | `orc user reset-password [-u LOGIN]` | Set a password (prompted, hidden) |
 | `orc assets clear` | Delete compiled CSS/JS bundles |
+| `orc i18n export MODULE... [-l LANG] [-o FILE]` | Export a `.po` file, or the `.pot` template |
+| `orc i18n import FILE -l LANG [--overwrite]` | Import a `.po`/`.csv` file into the database |
+| `orc i18n loadlang LANG...` | Install languages |
 | `orc fmt [MODULE\|PATH...] [--check]` | Format Python code with ruff |
 | `orc lint [MODULE\|PATH...]` | Odoo-specific checks with pylint-odoo |
-| `orc init [--pre-commit DIR]` | Create `.orc.toml`, optionally ruff and pre-commit config |
+| `orc init [--print] [--python PATH] [--pre-commit DIR]` | Detect the setup and write `.orc.toml` |
 
 Every command accepts `-c/--config` and `-d/--database`, either before or after the command name: `orc -d staging module list` and `orc module list -d staging` are the same.
+
+`--json` prints the result as UTF-8 JSON on stdout and nothing else; errors stay on stderr with a non-zero exit code, so scripts can rely on both.
 
 ## Usage
 
@@ -108,6 +114,14 @@ orc db drop scratch -y
 
 These use Odoo's own database service, so they need `list_db` enabled in odoo.conf (the default). orc refuses to drop the database it is connected to.
 
+After restoring a production copy, make it safe (Odoo 16 and later):
+
+```bash
+orc db neutralize my_copy             # disables outgoing mail, crons and payment providers
+```
+
+Odoo 14 and 15 have no neutralize; orc says so and points to `orc cron off`.
+
 ### Scheduled actions
 
 ```bash
@@ -117,6 +131,20 @@ orc cron off                          # e.g. right after restoring a production 
 ```
 
 `cron off` prints the IDs it disabled, so you can switch individual ones back on with `cron toggle`. There is no "enable all": many crons ship inactive on purpose.
+
+### Translations
+
+```bash
+orc i18n loadlang ar_001                 # install Arabic
+orc i18n export my_module -l ar_001      # writes my_module/i18n/ar.po
+orc i18n export my_module                # writes my_module/i18n/my_module.pot
+orc i18n export my_module -l ar_001 -o /tmp/ar.po
+orc i18n import /tmp/ar.po -l ar_001 --overwrite
+```
+
+- Export checks first that the modules and the language are installed, and fails with the fix instead of writing an empty file.
+- Files are named the way Odoo names them (`<iso code>.po`, `<module>.pot`) and replace existing ones, as Odoo does.
+- orc uses the right mechanism per version: the `--i18n-export`/`--load-language` options up to 18.0, and the `odoo-bin i18n` command from 19.0. Import goes through Odoo's translation importer for every version, so the file can be anywhere.
 
 ### Scripts
 
@@ -156,7 +184,11 @@ The first `orc fmt` on an existing project changes many files. Commit it on its 
 
 ## Project settings: `.orc.toml`
 
-Optional. Put it in the project root (`orc init` creates one). orc finds it from any subfolder.
+Optional. Put it in the project root; orc finds it from any subfolder. `orc init` writes one for you:
+
+- Local projects: it finds the virtualenv inside the project or next to it (for example `../venv14`), checks it has `psycopg2` and a Python the Odoo version supports, and fills in the database when the server has exactly one.
+- Docker projects: it reads the compose file and picks the service running an Odoo image.
+- `orc init --print` shows what it detected without writing. It never overwrites an existing file.
 
 ```toml
 config = "odoo.conf"                 # path to odoo.conf
@@ -167,6 +199,23 @@ custom_addons = ["custom_addons"]    # what fmt and lint work on
 ```
 
 All paths are relative to the file. Values are used in this order: command-line flag, `.orc.toml`, `odoo.conf`.
+
+### Odoo in Docker
+
+```toml
+database = "my_db"
+
+[docker]
+service = "odoo"                          # compose service running Odoo
+compose_files = ["docker-compose.yml"]    # optional, passed as -f
+command = ["/entrypoint.sh", "odoo"]      # optional; the default suits the official image
+config = "/etc/odoo/odoo.conf"            # optional; path inside the container
+```
+
+- Commands run with `docker compose exec` in that service, through the image's entrypoint so the database connection settings are the same as the server's.
+- Backups, restores and translation exports are copied between the container and your machine automatically.
+- `orc run` becomes `docker compose up SERVICE`; `orc scaffold` needs a local checkout.
+- `fmt` and `lint` run on your machine, on the folders listed in `custom_addons`.
 
 ### Which Python runs odoo-bin
 
@@ -181,7 +230,7 @@ All paths are relative to the file. Values are used in this order: command-line 
 
 Most commands pipe a small script into `odoo-bin shell -c <conf> -d <db> --no-http`, using the project's Python, and read a JSON result line back. Inputs are passed as JSON data, never formatted into code, so names with quotes or non-ASCII characters are safe. The scripts live in `src/odoo_rich_cli/odoo_scripts/` and are written to run on Python 3.6 (Odoo 14).
 
-`run`, `shell`, `test` and `scaffold` call `odoo-bin` directly with your terminal attached.
+`run`, `shell`, `test` and `scaffold` call `odoo-bin` directly with your terminal attached. In Docker mode every command goes through `docker compose exec` instead; nothing else changes.
 
 ## Development
 
@@ -201,9 +250,12 @@ src/odoo_rich_cli/
 ├── core/
 │   ├── project.py    project discovery, .orc.toml, Odoo version, Python selection
 │   ├── odoo_conf.py  odoo.conf parsing
-│   ├── context.py    resolves config, database and Python for a command
+│   ├── backend.py    where Odoo runs: local checkout or Docker Compose service
+│   ├── context.py    resolves config, database and backend for a command
 │   ├── runner.py     runs scripts in odoo-bin shell and odoo-bin itself
-│   └── operations.py one function per Odoo operation
+│   ├── operations.py one function per Odoo operation
+│   ├── i18n.py       translation arguments per Odoo version
+│   └── setup.py      what `orc init` detects
 ├── odoo_scripts/     scripts executed inside odoo-bin shell (Python 3.6 compatible)
 └── ui.py             terminal output (plain lines and tables)
 ```

@@ -14,18 +14,33 @@ from odoo_rich_cli.cli._common import (
     run_with_status,
 )
 from odoo_rich_cli.core import operations as ops
+from odoo_rich_cli.core.backend import DockerBackend
 from odoo_rich_cli.core.context import Context
 from odoo_rich_cli.core.project import ProjectError, find_project, resolve_interpreter
-from odoo_rich_cli.core.runner import run_attached, run_odoo
+from odoo_rich_cli.core.runner import run_command, run_odoo
 
 CANCELLED = 130
 
 
 def _conn_args(c: Context) -> list[str]:
-    args = ["-c", str(c.conf.path)]
+    args = c.backend.config_args()
     if c.database:
         args += ["-d", c.database]
     return args
+
+
+def _run(cmd: list[str], cwd: Path) -> int:
+    try:
+        return run_command(cmd, cwd)
+    except ProjectError as e:
+        ui.exit_with_error(str(e))
+
+
+def _run_odoo(c: Context, args: list[str]) -> int:
+    try:
+        return run_odoo(c, args)
+    except ProjectError as e:
+        ui.exit_with_error(str(e))
 
 
 def _exit_with_code(code: int) -> None:
@@ -42,13 +57,21 @@ def run(ctx: typer.Context, config: ConfigOpt = None, database: DatabaseOpt = No
     Example: orc run --dev all -u sale -- --workers=0
     """
     c = resolve(ctx, config, database, need_db=False)
-    _exit_with_code(run_odoo(c, [*_conn_args(c), *ctx.args]))
+    if isinstance(c.backend, DockerBackend):
+        if ctx.args:
+            ui.exit_with_error(
+                "In Docker mode the server runs as the compose service; put odoo-bin arguments "
+                "in the compose file. Running it without them: orc run"
+            )
+        _exit_with_code(_run(c.backend.serve_command(), c.backend.cwd))
+        return
+    _exit_with_code(_run_odoo(c, [*_conn_args(c), *ctx.args]))
 
 
 def shell(ctx: typer.Context, config: ConfigOpt = None, database: DatabaseOpt = None) -> None:
     """Open an interactive odoo-bin shell on the configured database."""
     c = resolve(ctx, config, database)
-    _exit_with_code(run_odoo(c, ["shell", *_conn_args(c), "--no-http"]))
+    _exit_with_code(_run_odoo(c, ["shell", *_conn_args(c), "--no-http"]))
 
 
 def exec_script(
@@ -105,7 +128,7 @@ def test(
     if tags:
         args += ["--test-tags", tags]
 
-    code = run_odoo(c, args)
+    code = _run_odoo(c, args)
     if code == CANCELLED:
         _exit_with_code(code)
         return
@@ -135,12 +158,16 @@ def scaffold(
 
     try:
         project = find_project()
+        if project.is_docker or project.odoo_bin is None:
+            ui.exit_with_error(
+                "scaffold needs a local odoo-bin; in Docker mode the container's paths are unknown."
+            )
         python = resolve_interpreter(project)
     except ProjectError as e:
         ui.exit_with_error(str(e))
 
     args = ["scaffold", *(["-t", template] if template else []), name, str(dest)]
-    code = run_attached(project, python, args)
+    code = _run([str(python.path), str(project.odoo_bin), *args], project.root)
     if code != 0:
         ui.exit_with_error(f"odoo-bin scaffold failed (exit code {code}).")
     ui.show_success(f"Module created at {dest / name}")

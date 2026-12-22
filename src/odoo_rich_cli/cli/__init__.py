@@ -3,7 +3,7 @@ from typing import Annotated
 import typer
 
 from odoo_rich_cli import __version__, ui
-from odoo_rich_cli.cli import assets, cron, db, dev, doctor, module, quality, user
+from odoo_rich_cli.cli import assets, cron, db, dev, doctor, i18n, module, quality, user
 from odoo_rich_cli.cli._common import ConfigOpt, DatabaseOpt, RootOptions
 
 # rich_markup_mode=None gives plain Click help and errors; sub-groups inherit it.
@@ -20,6 +20,7 @@ app.add_typer(db.app, name="db")
 app.add_typer(cron.app, name="cron")
 app.add_typer(user.app, name="user")
 app.add_typer(assets.app, name="assets")
+app.add_typer(i18n.app, name="i18n")
 dev.register(app)
 quality.register(app)
 app.command("doctor")(doctor.doctor)

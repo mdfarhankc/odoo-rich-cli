@@ -1,5 +1,7 @@
 """Runs the payload scripts in-process against a small fake of the ORM calls they use."""
 
+import sys
+import types
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -158,3 +160,17 @@ def test_cron_off_lists_disabled_ids() -> None:
     result = run("cron_off", env, {})
     assert result["message"] == "2 scheduled action(s) disabled. IDs: 4, 9."
     assert not any(r.active for r in crons)
+
+
+@pytest.mark.parametrize("name", ["db_backup", "db_restore", "db_duplicate", "db_drop"])
+def test_db_scripts_respect_list_db(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    odoo = types.ModuleType("odoo")
+    service = types.ModuleType("odoo.service")
+    tools = types.ModuleType("odoo.tools")
+    service.db = types.SimpleNamespace()  # type: ignore[attr-defined]
+    tools.config = {"list_db": False}  # type: ignore[attr-defined]
+    for mod_name, mod in {"odoo": odoo, "odoo.service": service, "odoo.tools": tools}.items():
+        monkeypatch.setitem(sys.modules, mod_name, mod)
+
+    with pytest.raises(Exception, match="list_db = False"):
+        exec(load_script(name), {"params": {}})

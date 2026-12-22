@@ -1,4 +1,5 @@
 import io
+import json
 import sys
 from typing import Any, NoReturn
 
@@ -23,8 +24,9 @@ def _replace_unencodable_output() -> None:
 
 
 _replace_unencodable_output()
-console = Console(highlight=False)
-err_console = Console(stderr=True, highlight=False)
+# soft_wrap: never break message lines ourselves, so commands in them stay copy-pasteable.
+console = Console(highlight=False, soft_wrap=True)
+err_console = Console(stderr=True, highlight=False, soft_wrap=True)
 
 STATE_COLORS = {
     "installed": "green",
@@ -33,6 +35,19 @@ STATE_COLORS = {
     "to install": "cyan",
     "to remove": "red",
 }
+
+
+def print_json(data: Any) -> None:
+    """Machine-readable output: UTF-8 JSON on stdout, nothing else."""
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    # JSON is UTF-8 by definition; bypass the console code page so names are never lost.
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is None:
+        sys.stdout.write(text)
+        return
+    sys.stdout.flush()
+    buffer.write(text.encode("utf-8"))
+    buffer.flush()
 
 
 def show_success(message: str) -> None:
@@ -156,4 +171,5 @@ def status(label: str, db_name: str, target: str = "") -> Status:
         text.append(target, style="bold")
         text.append(" ")
     text.append(f"on {db_name or '(no database)'}...", style="dim")
-    return console.status(text, spinner="dots")
+    # On stderr, so stdout carries only results (and stays clean JSON with --json).
+    return err_console.status(text, spinner="dots")

@@ -5,6 +5,7 @@ from pathlib import Path
 from odoo_rich_cli.core.project import ProjectError
 
 ODOO_CONF = "odoo.conf"
+DEFAULT_HTTP_PORT = 8069
 
 # Odoo writes "False" for options that are unset.
 _UNSET = {"", "false", "none"}
@@ -20,6 +21,8 @@ class OdooConf:
     db_port: str
     db_user: str
     db_password: str
+    http_port: int
+    bin_path: str
 
 
 def read_conf(path: Path) -> OdooConf:
@@ -46,4 +49,13 @@ def read_conf(path: Path) -> OdooConf:
         db_port=get("db_port"),
         db_user=get("db_user"),
         db_password=get("db_password"),
+        http_port=_port(get("http_port") or get("xmlrpc_port")),
+        bin_path=get("bin_path"),
     )
+
+
+def _port(value: str) -> int:
+    try:
+        return int(value) if value else DEFAULT_HTTP_PORT
+    except ValueError:
+        return DEFAULT_HTTP_PORT

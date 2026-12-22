@@ -13,8 +13,13 @@ First release. A command-line tool for everyday Odoo development on Odoo 14 and 
 - **Scheduled actions**: `cron list|toggle|off`. `off` reports the IDs it disabled.
 - **Maintenance**: `assets clear` (only compiled bundles, never website editor customizations), `user reset-password` (hidden prompt).
 - **Development**: `exec` (run a script in odoo-bin shell, traceback on failure), `scaffold` (wraps `odoo-bin scaffold`, validates the name).
-- **Code quality**: `fmt` (ruff format, Python target matched to the Odoo version), `lint` (pylint-odoo for the detected version), `init` (`.orc.toml`, plus `ruff.toml` and `.pre-commit-config.yaml` with `--pre-commit`). Tools run through `uvx` at pinned versions.
-- **Diagnostics**: `doctor` checks the project, Odoo version, Python, odoo.conf, addons paths, PostgreSQL and uv.
+- **Code quality**: `fmt` (ruff format, Python target matched to the Odoo version), `lint` (pylint-odoo for the detected version), `init --pre-commit` (`ruff.toml` and `.pre-commit-config.yaml`). Tools run through `uvx` at pinned versions.
+- **Diagnostics**: `doctor` checks the project, Odoo version, Python, odoo.conf, addons paths, PostgreSQL, that the database matches the code's Odoo version, wkhtmltopdf (PATH and `bin_path`, version, patched Qt on 19+), the HTTP port and uv.
+- **Translations**: `i18n export` (to the module's `i18n/` folder by default, or the `.pot` template), `i18n import`, `i18n loadlang`, using the right mechanism for each Odoo version (19.0 replaced the old options with `odoo-bin i18n`).
+- **Neutralize**: `db neutralize` for restored production copies (Odoo 16+), with confirmation.
+- **Docker**: a `[docker]` section in `.orc.toml` runs every command in a Docker Compose service through the image entrypoint; files are copied in and out for backups, restores and exports.
+- **Setup detection**: `init` finds the Odoo virtualenv (inside or next to the project), the database, or the compose service, and writes `.orc.toml`; `--print` previews it.
+- **JSON**: `--json` on `module list`, `module info`, `cron list`, `db list` and `doctor`.
 - **Plain output**: one line per result, errors as `Error: ...` on stderr, borderless tables for lists, plain `--help`. `orc` with no command lists the commands.
 
 ### Project handling

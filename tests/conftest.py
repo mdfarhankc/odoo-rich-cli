@@ -29,6 +29,10 @@ if args and args[0] == "shell":
 else:
     with open(os.environ["FAKE_ODOO_LOG"], "w", encoding="utf-8") as f:
         json.dump({"args": args, "cwd": os.getcwd()}, f)
+    for arg in args:
+        if arg.startswith("--i18n-export="):
+            with open(arg.split("=", 1)[1], "w", encoding="utf-8") as out:
+                out.write('msgid ""\n')
     sys.exit(int(os.environ.get("FAKE_ODOO_EXIT", "0")))
 """
 

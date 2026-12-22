@@ -7,15 +7,15 @@ import typer
 from rich.text import Text
 
 from odoo_rich_cli import ui
-from odoo_rich_cli.core.odoo_conf import ODOO_CONF
+from odoo_rich_cli.core.backend import project_odoo_version
 from odoo_rich_cli.core.project import (
     MIN_ODOO_VERSION,
     PROJECT_FILE,
     Project,
     ProjectError,
     find_project,
-    odoo_version,
 )
+from odoo_rich_cli.core.setup import detect
 
 RUFF_VERSION = "0.17.8"
 PYLINT_ODOO_VERSION = "10.1.0"
@@ -47,15 +47,6 @@ repos:
 RUFF_TEMPLATE = """\
 # Lowest Python version this Odoo series runs on, so formatting never produces newer syntax.
 target-version = "{target}"
-"""
-
-ORC_TEMPLATE = """\
-# orc project settings. Every key is optional; paths are relative to this file.
-config = "{config}"
-# database = "my_database"
-# odoo_bin = "odoo/odoo-bin"
-# python = ".venv"
-# custom_addons = ["custom_addons"]
 """
 
 
@@ -117,23 +108,51 @@ def init(
             "(the root of your custom addons repository).",
         ),
     ] = None,
+    python: Annotated[
+        Path | None,
+        typer.Option("--python", help="Virtualenv (or python executable) to use for odoo-bin."),
+    ] = None,
+    show: Annotated[
+        bool, typer.Option("--print", help="Show the detected .orc.toml without writing it.")
+    ] = False,
 ) -> None:
-    """Create .orc.toml (and lint/format config with --pre-commit)."""
-    project = _project()
-    files = {project.root / PROJECT_FILE: ORC_TEMPLATE.format(config=ODOO_CONF)}
+    """Detect the project setup and write .orc.toml (never overwrites)."""
+    root = Path.cwd()
+    settings_file = root / PROJECT_FILE
+    files: dict[Path, str] = {}
+    version: int | None = None
+
+    if show or not settings_file.exists():
+        try:
+            with ui.status("Detecting project setup", "", target=str(root)):
+                detection = detect(root, python)
+        except ProjectError as e:
+            ui.exit_with_error(str(e))
+        for note in detection.notes:
+            ui.err_console.print(Text(note, style="dim"))
+        if show:
+            ui.console.print(Text(detection.content.rstrip()))
+            return
+        files[settings_file] = detection.content
+        version = detection.odoo_version
+    else:
+        ui.console.print(Text.assemble(("Skipped ", "yellow"), f"{settings_file} (already exists)"))
+        version = _odoo_version(_project()) if pre_commit else None
 
     if pre_commit is not None:
         repo = pre_commit.resolve()
         if not repo.is_dir():
             ui.exit_with_error(f"Directory does not exist: {repo}")
-        version = _odoo_version(project) or MIN_ODOO_VERSION
+        if version is None:
+            ui.show_warning("Odoo version unknown; pre-commit config assumes the oldest supported.")
+        series = version or MIN_ODOO_VERSION
         pylint_args = ", ".join(f'"{a}"' for a in (*PYLINT_ODOO_ARGS, PYLINT_OCA_ONLY))
-        files[repo / "ruff.toml"] = RUFF_TEMPLATE.format(target=python_target(version))
+        files[repo / "ruff.toml"] = RUFF_TEMPLATE.format(target=python_target(series))
         files[repo / ".pre-commit-config.yaml"] = PRE_COMMIT_TEMPLATE.format(
             ruff=RUFF_VERSION,
             pylint_odoo=PYLINT_ODOO_VERSION,
             pylint_args=pylint_args,
-            odoo=version,
+            odoo=series,
         )
 
     for path, content in files.items():
@@ -158,7 +177,7 @@ def _project() -> Project:
 
 
 def _odoo_version(project: Project) -> int | None:
-    version = odoo_version(project)
+    version = project_odoo_version(project)
     if version is None:
         ui.show_warning("Could not detect the Odoo version; assuming the oldest supported.")
     return version
