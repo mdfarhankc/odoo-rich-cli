@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 from odoo_rich_cli.cli import app
 from odoo_rich_cli.cli.dev import parse_params, requested_port
 from odoo_rich_cli.core.context import Context
-from odoo_rich_cli.core.runner import ShellResult
+from odoo_rich_cli.core.runner import ShellResult, load_script
 
 runner = CliRunner()
 OK = ShellResult(True, "ok")
@@ -310,7 +310,7 @@ def test_json_errors_stay_on_stderr(project: Path) -> None:
     assert "Error: Module 'x' not found" in result.stderr
 
 
-# --- plan 3 ---
+# --- arguments passed on to Odoo ---
 
 
 @pytest.mark.parametrize(
@@ -401,3 +401,34 @@ def test_restore_safe_is_a_neutralized_copy(project: Path) -> None:
     with patch("odoo_rich_cli.cli.db.ops.db_restore", return_value=OK) as restore:
         invoke("db", "restore", "copy_db", str(dump), "--safe")
     assert restore.call_args.kwargs == {"copy": True, "neutralize": True}
+
+
+def test_cancelled_tests_do_not_count_as_passed(project: Path) -> None:
+    with (
+        patch(
+            "odoo_rich_cli.cli.dev.ops.module_states", return_value=_states({"sale": "installed"})
+        ),
+        patch("odoo_rich_cli.cli.dev.attach_odoo", return_value=130),
+    ):
+        result = invoke("test", "sale")
+    assert result.exit_code == 130
+    assert "passed" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("args", "scripts"),
+    [
+        (("backup", "a"), ["db_management_allowed", "db_backup"]),
+        (("restore", "a", "odoo.conf"), ["db_management_allowed", "db_restore"]),
+        (("duplicate", "a", "b"), ["db_management_allowed", "db_duplicate"]),
+        (("drop", "a", "-y"), ["db_management_allowed", "db_drop"]),
+        (("list",), ["db_list"]),
+    ],
+)
+def test_only_commands_that_change_databases_check_list_db(
+    project: Path, args: tuple[str, ...], scripts: list[str]
+) -> None:
+    failed = ShellResult(False, "stop")
+    with patch("odoo_rich_cli.core.operations.run_script", return_value=failed) as run:
+        invoke("db", *args)
+    assert run.call_args.args[1] == "".join(load_script(name) for name in scripts)

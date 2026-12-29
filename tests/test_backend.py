@@ -40,7 +40,7 @@ def test_docker_project_needs_no_local_odoo_bin(
     assert project.odoo_bin is None
 
     ctx = resolve_context()
-    assert ctx.is_docker
+    assert isinstance(ctx.backend, DockerBackend)
     assert ctx.conf is None
     assert ctx.database == "db1"
 

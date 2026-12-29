@@ -6,4 +6,5 @@ builtins = ["env", "params"]
 
 [lint]
 # %-formatting is kept deliberately: simple and identical on every Python these scripts run on.
-ignore = ["UP031"]
+# UP021 would replace universal_newlines with `text`, which Python 3.6 does not have.
+ignore = ["UP021", "UP031"]

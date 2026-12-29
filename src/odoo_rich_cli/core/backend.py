@@ -1,18 +1,18 @@
 """Where and how Odoo runs: a local checkout or a Docker Compose service."""
 
 import json
-import os
 import re
 import shutil
-import subprocess
 import tempfile
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from odoo_rich_cli.core.process import Output, capture
 from odoo_rich_cli.core.project import (
     Interpreter,
     Project,
@@ -39,10 +39,6 @@ def explain_docker_failure(output: str) -> str | None:
     return DOCKER_DOWN if any(marker in text for marker in _DOCKER_DOWN_MARKERS) else None
 
 
-def child_env() -> dict[str, str]:
-    return {**os.environ, "PYTHONIOENCODING": "utf-8"}
-
-
 class Backend(ABC):
     """Builds the command lines that run Odoo, and moves files to and from it."""
 
@@ -58,9 +54,6 @@ class Backend(ABC):
 
     @abstractmethod
     def odoo_version(self) -> int | None: ...
-
-    @abstractmethod
-    def describe(self) -> str: ...
 
     @abstractmethod
     def temp_path(self, suffix: str) -> str:
@@ -99,9 +92,6 @@ class LocalBackend(Backend):
     def odoo_version(self) -> int | None:
         return odoo_version(self.project)
 
-    def describe(self) -> str:
-        return f"{self.python.path} ({self.python.source})"
-
     def temp_path(self, suffix: str) -> str:
         return str(Path(tempfile.gettempdir()) / f"orc-{uuid.uuid4().hex}{suffix}")
 
@@ -122,8 +112,6 @@ class LocalBackend(Backend):
 class DockerBackend(Backend):
     project: Project
     docker: "DockerSettings"
-    _version: int | None = field(default=None, init=False)
-    _version_read: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
         self.cwd = self.project.root
@@ -150,27 +138,34 @@ class DockerBackend(Backend):
         return self.compose("up", self.docker.service)
 
     def odoo_version(self) -> int | None:
-        if not self._version_read:
-            self._version_read = True
-            ok, output = self._run(self.exec_command(["odoo", "--version"]))
-            match = _ODOO_VERSION_RE.search(output) if ok else None
-            self._version = int(match.group(1)) if match else None
         return self._version
+
+    @cached_property
+    def _version(self) -> int | None:
+        try:
+            output = self._run(self.exec_command(["odoo", "--version"]))
+        except ProjectError:
+            return None
+        match = _ODOO_VERSION_RE.search(output.text) if output.ok else None
+        return int(match.group(1)) if match else None
 
     def describe(self) -> str:
         return f"docker compose service '{self.docker.service}'"
 
     def is_running(self) -> tuple[bool, str]:
-        ok, output = self._run(
-            self.compose("ps", "--status", "running", "--format", "json", self.docker.service)
-        )
-        if not ok:
-            return False, output
-        containers = _compose_ps_rows(output)
+        service = self.docker.service
+        try:
+            output = self._run(
+                self.compose("ps", "--status", "running", "--format", "json", service)
+            )
+        except ProjectError as e:
+            return False, str(e)
+        if not output.ok:
+            return False, explain_docker_failure(output.text) or output.text
+        containers = _compose_ps_rows(output.stdout)
         if not containers:
-            return False, f"service '{self.docker.service}' is not running"
-        name = containers[0].get("Name", self.docker.service)
-        return True, f"container {name} running"
+            return False, f"service '{service}' is not running"
+        return True, f"container {containers[0].get('Name', service)} running"
 
     def temp_path(self, suffix: str) -> str:
         return f"/tmp/orc-{uuid.uuid4().hex}{suffix}"
@@ -190,27 +185,13 @@ class DockerBackend(Backend):
         # /tmp is sticky and copied files are root-owned, so remove as root.
         self._run(self.exec_command(["rm", "-f", path], user="root"))
 
-    def _run(self, cmd: list[str]) -> tuple[bool, str]:
-        try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
-                cwd=self.cwd,
-                timeout=DOCKER_TIMEOUT,
-            )
-        except FileNotFoundError:
-            return False, "docker not found on PATH"
-        except subprocess.TimeoutExpired:
-            return False, f"timed out after {DOCKER_TIMEOUT}s: {' '.join(cmd)}"
-        output = (proc.stdout + proc.stderr).strip()
-        return proc.returncode == 0, output
+    def _run(self, cmd: list[str]) -> Output:
+        return capture(cmd, cwd=self.cwd, timeout=DOCKER_TIMEOUT)
 
     def _check(self, cmd: list[str], action: str) -> None:
-        ok, output = self._run(cmd)
-        if not ok:
-            raise ProjectError(f"docker {action} container failed: {output}")
+        output = self._run(cmd)
+        if not output.ok:
+            raise ProjectError(f"docker {action} container failed: {output.text}")
 
 
 def _compose_ps_rows(output: str) -> list[dict[str, object]]:

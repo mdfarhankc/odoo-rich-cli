@@ -66,12 +66,6 @@ class Recordset:
             for k, v in values.items():
                 setattr(r, k, v)
 
-    def button_immediate_install(self) -> None:
-        self.calls.append("install:" + ",".join(self.mapped("name")))
-
-    def button_immediate_upgrade(self) -> None:
-        self.calls.append("upgrade:" + ",".join(self.mapped("name")))
-
     def button_immediate_uninstall(self) -> None:
         self.calls.append("uninstall:" + ",".join(self.mapped("name")))
 
@@ -124,18 +118,14 @@ def test_cron_off_lists_disabled_ids() -> None:
     assert not any(r.active for r in crons)
 
 
-@pytest.mark.parametrize("name", ["db_backup", "db_restore", "db_duplicate", "db_drop"])
-def test_db_scripts_respect_list_db(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_changing_databases_respects_list_db(monkeypatch: pytest.MonkeyPatch) -> None:
     odoo = types.ModuleType("odoo")
-    service = types.ModuleType("odoo.service")
     tools = types.ModuleType("odoo.tools")
-    service.db = types.SimpleNamespace()  # type: ignore[attr-defined]
     tools.config = {"list_db": False}  # type: ignore[attr-defined]
-    for mod_name, mod in {"odoo": odoo, "odoo.service": service, "odoo.tools": tools}.items():
-        monkeypatch.setitem(sys.modules, mod_name, mod)
-
+    monkeypatch.setitem(sys.modules, "odoo", odoo)
+    monkeypatch.setitem(sys.modules, "odoo.tools", tools)
     with pytest.raises(Exception, match="list_db = False"):
-        exec(load_script(name), {"params": {}})
+        exec(load_script("db_management_allowed"), {})
 
 
 class NeutralEnv(Env):

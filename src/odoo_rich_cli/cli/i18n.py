@@ -7,8 +7,10 @@ from odoo_rich_cli import ui
 from odoo_rich_cli.cli._common import (
     ConfigOpt,
     DatabaseOpt,
-    exit_if_failed,
+    data_or_exit,
+    require_odoo_version,
     resolve,
+    run_odoo_with_status,
     run_with_status,
 )
 from odoo_rich_cli.cli._complete import complete_module
@@ -20,50 +22,35 @@ from odoo_rich_cli.core.i18n import (
     export_suffix,
     loadlang_args,
 )
-from odoo_rich_cli.core.project import ProjectError
-from odoo_rich_cli.core.runner import run_captured, tail
+from odoo_rich_cli.core.project import ProjectError, custom_module
 
 app = typer.Typer(help="Export, import and install translations.", no_args_is_help=True)
 
 IMPORT_SUFFIXES = (".po", ".csv")
 
 
-def _version(c: Context) -> int:
-    version = c.backend.odoo_version()
-    if version is None:
-        ui.exit_with_error("Cannot detect the Odoo version; run 'orc doctor'.")
-    return version
-
-
 def _check(
     c: Context, modules: list[str], langs: list[str], *, require_active: bool
 ) -> dict[str, Any]:
+    """Paths of the modules and codes of the languages, once Odoo confirms they exist."""
     result = run_with_status(
         "Checking", c, lambda: ops.i18n_check(c, modules, langs, require_active=require_active)
     )
-    exit_if_failed(result)
-    data: dict[str, Any] = result.data or {}
+    data: dict[str, Any] = data_or_exit(result)
     return data
 
 
-def _run(c: Context, label: str, args: list[str], target: str) -> None:
-    try:
-        with ui.status(label, c.database, target=target):
-            code, output = run_captured(c, args)
-    except ProjectError as e:
-        ui.exit_with_error(str(e))
-    if code != 0:
-        ui.exit_with_error(f"odoo-bin exited with code {code}:\n{tail(output)}")
-
-
-def _module_dir(c: Context, module: str, odoo_path: str | None) -> Path | None:
-    """The module folder on the host: custom_addons first, then Odoo's own path (local only)."""
-    for addons in c.project.settings.custom_addons:
-        if (addons / module / "__manifest__.py").is_file():
-            return addons / module
-    if not c.is_docker and odoo_path:
-        return Path(odoo_path)
-    return None
+def _default_path(c: Context, module: str, odoo_path: str | None, iso_code: str | None) -> Path:
+    """<module>/i18n/<file>, in custom_addons or, for local projects, where Odoo found it."""
+    filename = export_filename(module, iso_code)
+    if folder := custom_module(c.project, module):
+        return folder / "i18n" / filename
+    if odoo_path and not c.project.is_docker:
+        return Path(odoo_path) / "i18n" / filename
+    ui.exit_with_error(
+        f"Cannot find {module} on this machine; list its folder in custom_addons "
+        "in .orc.toml, or pass --output."
+    )
 
 
 @app.command()
@@ -93,28 +80,19 @@ def export(
     if output is not None and len(modules) > 1:
         ui.exit_with_error("--output works with a single module.")
     c = resolve(ctx, config, database)
-    version = _version(c)
+    version = require_odoo_version(c)
     data = _check(c, modules, [lang] if lang else [], require_active=True)
     lang_info = data["langs"][0] if lang else None
     code = lang_info["code"] if lang_info else None
     iso = lang_info["iso_code"] if lang_info else None
 
     for module in modules:
-        if output is not None:
-            dest = output.resolve()
-        else:
-            folder = _module_dir(c, module, data["modules"].get(module))
-            if folder is None:
-                ui.exit_with_error(
-                    f"Cannot find {module} on this machine; list its folder in custom_addons "
-                    "in .orc.toml, or pass --output."
-                )
-            dest = folder / "i18n" / export_filename(module, iso)
-
+        dest = output or _default_path(c, module, data["modules"][module], iso)
+        dest = dest.resolve()
         temp = c.backend.temp_path(export_suffix(version, code))
         args = export_args(version, c.backend.config_args(), c.database, module, code, temp)
         try:
-            _run(c, "Exporting", args, module)
+            run_odoo_with_status("Exporting", c, args, target=module)
             dest.parent.mkdir(parents=True, exist_ok=True)
             existed = dest.exists()
             c.backend.copy_out(temp, dest)
@@ -150,7 +128,7 @@ def import_file(
         lambda: ops.i18n_import(c, file.read_bytes(), file_format, code, overwrite=overwrite),
         target=file.name,
     )
-    exit_if_failed(result)
+    data_or_exit(result)
     ui.show_success(f"Imported {file.name} for {code}.")
 
 
@@ -163,12 +141,8 @@ def loadlang(
 ) -> None:
     """Install languages and load their translations."""
     c = resolve(ctx, config, database)
-    version = _version(c)
+    version = require_odoo_version(c)
     codes = [lang["code"] for lang in _check(c, [], langs, require_active=False)["langs"]]
-    _run(
-        c,
-        "Installing",
-        loadlang_args(version, c.backend.config_args(), c.database, codes),
-        " ".join(codes),
-    )
+    args = loadlang_args(version, c.backend.config_args(), c.database, codes)
+    run_odoo_with_status("Installing", c, args, target=" ".join(codes))
     ui.show_success(f"Installed {', '.join(codes)}.")

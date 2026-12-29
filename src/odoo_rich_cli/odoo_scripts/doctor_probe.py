@@ -31,7 +31,7 @@ if path:
         [path, "--version"],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
+        universal_newlines=True,  # `text` needs Python 3.7
         timeout=30,
     )
     data["wkhtmltopdf_version"] = proc.stdout.strip()

@@ -109,10 +109,6 @@ exclude = ["src/odoo_rich_cli/odoo_scripts/"]
 strict = true
 pretty = true
 
-[[tool.mypy.overrides]]
-module = ["typer.*", "rich.*"]
-ignore_missing_imports = true
-
 [tool.ruff]
 line-length = 100
 
@@ -131,7 +127,6 @@ select = [
 ]
 ignore = [
     "E501",
-    "B008",
 ]
 
 [tool.ruff.lint.isort]

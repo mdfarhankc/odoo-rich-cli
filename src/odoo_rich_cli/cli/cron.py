@@ -7,10 +7,10 @@ from odoo_rich_cli.cli._common import (
     ConfigOpt,
     DatabaseOpt,
     JsonOpt,
-    exit_if_failed,
     finish,
     resolve,
     run_with_status,
+    show_data,
 )
 from odoo_rich_cli.core import operations as ops
 
@@ -27,11 +27,7 @@ def list_crons(
     """List all scheduled actions, active and inactive."""
     c = resolve(ctx, config, database)
     result = run_with_status("Listing crons", c, lambda: ops.cron_list(c))
-    exit_if_failed(result)
-    if as_json:
-        ui.print_json(result.data or [])
-        return
-    ui.render_cron_list(result.data or [], result.message)
+    show_data(result, as_json, ui.render_cron_list)
 
 
 @app.command()

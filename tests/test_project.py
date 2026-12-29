@@ -8,6 +8,7 @@ from odoo_rich_cli.core.context import resolve_context
 from odoo_rich_cli.core.odoo_conf import read_conf
 from odoo_rich_cli.core.project import (
     ProjectError,
+    custom_module,
     find_project,
     load_settings,
     odoo_version,
@@ -153,13 +154,11 @@ def test_conf_unset_values_and_flags(tmp_path: Path) -> None:
     conf = read_conf(
         _write(
             tmp_path / "odoo.conf",
-            "[options]\ndb_name = False\naddons_path = a, b ,\nlist_db = False\n"
-            "db_password = p%ss\n",
+            "[options]\ndb_name = False\naddons_path = a, b ,\ndb_password = p%ss\n",
         )
     )
     assert conf.db_name == ""
     assert conf.addons_path == ("a", "b")
-    assert conf.list_db is False
     assert conf.db_password == "p%ss"
 
 
@@ -215,3 +214,11 @@ def test_help_does_not_load_pydantic() -> None:
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout
     assert out.strip().endswith("LAZY")
+
+
+@pytest.mark.parametrize("entry", ["custom", "custom/catering"])
+def test_custom_addons_accepts_folders_and_single_modules(project: Path, entry: str) -> None:
+    _write(project / "custom" / "catering" / "__manifest__.py", "{}")
+    _write(project / ".orc.toml", f'custom_addons = ["{entry}"]\n')
+    assert custom_module(find_project(), "catering") == project / "custom" / "catering"
+    assert custom_module(find_project(), "other") is None

@@ -5,8 +5,8 @@ from unittest.mock import patch
 import pytest
 
 from odoo_rich_cli.core import setup
-from odoo_rich_cli.core.project import ProjectError
-from odoo_rich_cli.core.setup import Candidate, choose, detect, find_venvs, min_python, probe
+from odoo_rich_cli.core.project import ProjectError, min_python
+from odoo_rich_cli.core.setup import Candidate, choose, detect, find_venvs, probe
 
 
 @pytest.mark.parametrize(
@@ -34,7 +34,7 @@ def test_find_venvs_in_project_and_next_to_it(tmp_path: Path) -> None:
 
 def _candidate(root: Path, name: str, problem: str = "") -> Candidate:
     venv = root / name
-    return Candidate(venv, venv / "python", (3, 8), problem)
+    return Candidate(venv, (3, 8), problem)
 
 
 def test_choose_prefers_versioned_name_then_project_local(tmp_path: Path) -> None:
@@ -55,7 +55,8 @@ def test_probe_reports_non_odoo_environment(tmp_path: Path) -> None:
     scripts.mkdir()
     python = scripts / ("python.exe" if sys.platform == "win32" else "python")
     python.write_text("")  # never executed: subprocess.run is mocked
-    with patch("odoo_rich_cli.core.setup.subprocess.run") as run:
+    with patch("odoo_rich_cli.core.process.subprocess.run") as run:
+        run.return_value.stderr = ""
         run.return_value.returncode = 1
         assert probe(venv, 17).problem.startswith("psycopg2 not installed")
         run.return_value.returncode = 0
@@ -63,11 +64,12 @@ def test_probe_reports_non_odoo_environment(tmp_path: Path) -> None:
         assert "older than 3.10" in probe(venv, 17).problem
         run.return_value.stdout = "3.12\n"
         assert probe(venv, 17).usable
+        assert probe(python, 17).usable  # init --python also accepts the executable
 
 
 def test_detect_local_writes_python_and_comments_the_rest(project: Path) -> None:
     sibling = _venv(project.parent / f"venv-for-{project.name}")
-    chosen = Candidate(sibling, sibling / "python", (3, 12), "")
+    chosen = Candidate(sibling, (3, 12), "")
     with (
         patch.object(setup, "find_venvs", return_value=[sibling]),
         patch.object(setup, "probe", return_value=chosen),

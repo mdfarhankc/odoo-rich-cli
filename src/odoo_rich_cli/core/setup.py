@@ -2,7 +2,6 @@
 
 import json
 import os
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,21 +9,27 @@ from odoo_rich_cli.core import operations
 from odoo_rich_cli.core.backend import LocalBackend
 from odoo_rich_cli.core.context import Context
 from odoo_rich_cli.core.odoo_conf import ODOO_CONF, OdooConf, read_conf
-from odoo_rich_cli.core.project import ODOO_BIN, Interpreter, Project, ProjectError, odoo_version
+from odoo_rich_cli.core.process import capture
+from odoo_rich_cli.core.project import (
+    ODOO_BIN,
+    PYTHON_PROBE,
+    Interpreter,
+    Project,
+    ProjectError,
+    min_python,
+    odoo_version,
+    python_in,
+)
 
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml")
 PROJECT_VENV_NAMES = (".venv", "venv", "env")
 PROBE_TIMEOUT = 30
 MAX_SIBLINGS = 100
 
-# Runs under each candidate Python, which may be as old as 3.6.
-_PROBE = "import sys, psycopg2; print('%d.%d' % sys.version_info[:2])"
-
 
 @dataclass(frozen=True)
 class Candidate:
     venv: Path
-    python: Path
     version: tuple[int, int] | None
     problem: str  # Empty when usable.
 
@@ -40,15 +45,6 @@ class Detection:
     odoo_version: int | None
 
 
-def min_python(odoo: int | None) -> tuple[int, int]:
-    """Oldest Python the Odoo series supports (setup.py python_requires)."""
-    if odoo is None or odoo <= 14:
-        return (3, 6)
-    if odoo <= 16:
-        return (3, 7)
-    return (3, 10)
-
-
 def find_venvs(root: Path) -> list[Path]:
     """Virtualenvs inside the project and next to it (folders with a pyvenv.cfg)."""
     found = [root / name for name in PROJECT_VENV_NAMES if (root / name / "pyvenv.cfg").is_file()]
@@ -60,43 +56,24 @@ def find_venvs(root: Path) -> list[Path]:
     return found
 
 
-def venv_python(venv: Path) -> Path | None:
-    for rel in ("Scripts/python.exe", "bin/python"):
-        if (venv / rel).is_file():
-            return venv / rel
-    return None
-
-
 def probe(venv: Path, odoo: int | None) -> Candidate:
-    python = venv_python(venv)
+    """Whether `venv` (a folder, or a python executable) can run this Odoo series."""
+    python = python_in(venv)
     if python is None:
-        return Candidate(venv, venv, None, "no python executable")
+        return Candidate(venv, None, "no python executable")
     try:
-        proc = subprocess.run(
-            [str(python), "-c", _PROBE],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=PROBE_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return Candidate(venv, python, None, f"cannot run: {e}")
-    if proc.returncode != 0:
-        return Candidate(venv, python, None, "psycopg2 not installed (not an Odoo environment)")
-    try:
-        major, minor = (int(x) for x in proc.stdout.strip().split("."))
-    except ValueError:
-        return Candidate(venv, python, None, f"unexpected output: {proc.stdout.strip()[:60]}")
+        output = capture([str(python), "-c", PYTHON_PROBE], timeout=PROBE_TIMEOUT)
+    except ProjectError as e:
+        return Candidate(venv, None, str(e))
+    if not output.ok:
+        return Candidate(venv, None, "psycopg2 not installed (not an Odoo environment)")
 
+    major, minor = (int(part) for part in output.stdout.strip().split("."))
     needed = min_python(odoo)
+    problem = ""
     if (major, minor) < needed:
-        return Candidate(
-            venv,
-            python,
-            (major, minor),
-            f"Python {major}.{minor} is older than {needed[0]}.{needed[1]}",
-        )
-    return Candidate(venv, python, (major, minor), "")
+        problem = f"Python {major}.{minor} is older than {needed[0]}.{needed[1]}"
+    return Candidate(venv, (major, minor), problem)
 
 
 def choose(candidates: list[Candidate], root: Path, odoo: int | None) -> Candidate | None:
@@ -112,20 +89,14 @@ def choose(candidates: list[Candidate], root: Path, odoo: int | None) -> Candida
 
 def compose_services(root: Path) -> tuple[list[str], list[str]]:
     """(services whose image is Odoo, all services) from `docker compose config`."""
+    cmd = ["docker", "compose", "config", "--format", "json"]
     try:
-        proc = subprocess.run(
-            ["docker", "compose", "config", "--format", "json"],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=root,
-            timeout=PROBE_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        output = capture(cmd, cwd=root, timeout=PROBE_TIMEOUT)
+    except ProjectError:
         return [], []
-    if proc.returncode != 0:
+    if not output.ok:
         return [], []
-    services: dict[str, dict[str, object]] = json.loads(proc.stdout).get("services", {})
+    services: dict[str, dict[str, object]] = json.loads(output.stdout).get("services", {})
     odoo = [
         name
         for name, spec in services.items()
@@ -147,8 +118,7 @@ def detect(root: Path, python_override: Path | None = None) -> Detection:
 def _detect_local(root: Path, python_override: Path | None) -> Detection:
     odoo = odoo_version(Project(root=root, odoo_bin=root / ODOO_BIN))
     notes = [f"Odoo {odoo}.0" if odoo else "Odoo version not detected"]
-    lines = ["# orc project settings. Every key is optional; paths are relative to this file."]
-    lines.append(f'config = "{ODOO_CONF}"')
+    lines = [f'config = "{ODOO_CONF}"']
 
     python = _pick_python(root, odoo, python_override, notes)
     if python is not None:
@@ -160,8 +130,7 @@ def _detect_local(root: Path, python_override: Path | None) -> Detection:
     database = _single_database(root, python, conf, notes) if python and conf else None
     lines.append(f'database = "{database}"' if database else '# database = "my_database"')
     lines.append('# custom_addons = ["custom"]   # folders `orc fmt` and `orc lint` may change')
-    lines += ["", "# [commands]", '# um = "module upgrade my_module"   # run it with: orc -C um']
-    return Detection("\n".join(lines) + "\n", notes, odoo)
+    return Detection(_settings_file(lines), notes, odoo)
 
 
 def _pick_python(
@@ -200,10 +169,10 @@ def _single_database(root: Path, venv: Path, conf: OdooConf, notes: list[str]) -
         notes.append(f"Database: {conf.db_name} (from {ODOO_CONF})")
         return None  # Already configured; no need to repeat it.
 
-    python = venv_python(venv)
+    python = python_in(venv)
     assert python is not None
     project = Project(root=root, odoo_bin=root / ODOO_BIN)
-    backend = LocalBackend(project, Interpreter(python, "init"), conf.path)
+    backend = LocalBackend(project, Interpreter(python, "init"), root / ODOO_CONF)
     result = operations.db_list(Context(project, backend, "", conf))
     if not result.success:
         notes.append(f"Database: could not list databases ({result.message.splitlines()[-1]})")
@@ -220,7 +189,6 @@ def _detect_docker(root: Path) -> Detection:
     odoo_services, services = compose_services(root)
     notes = []
     lines = [
-        "# orc project settings. Every key is optional; paths are relative to this file.",
         '# database = "my_database"',
         "",
         "[docker]",
@@ -233,8 +201,20 @@ def _detect_docker(root: Path) -> Detection:
         notes.append(f"Docker: set 'service' by hand; candidates: {found}")
         lines.append('service = "odoo"   # the compose service running Odoo')
     lines.append('# command = ["/entrypoint.sh", "odoo"]   # default, for the official image')
-    lines += ["", "# [commands]", '# um = "module upgrade my_module"   # run it with: orc -C um']
-    return Detection("\n".join(lines) + "\n", notes, None)
+    return Detection(_settings_file(lines), notes, None)
+
+
+def _settings_file(lines: list[str]) -> str:
+    return "\n".join(
+        [
+            "# orc project settings. Every key is optional; paths are relative to this file.",
+            *lines,
+            "",
+            "# [commands]",
+            '# um = "module upgrade my_module"   # run it with: orc -C um',
+            "",
+        ]
+    )
 
 
 def _relative(path: Path, root: Path) -> str:

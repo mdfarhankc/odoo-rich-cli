@@ -5,6 +5,7 @@ from importlib.resources import files
 import pytest
 
 from odoo_rich_cli.core.context import Context
+from odoo_rich_cli.core.process import Output
 from odoo_rich_cli.core.runner import SENTINEL, load_script, parse_output, run_script
 
 SCRIPTS = sorted(
@@ -107,18 +108,26 @@ def test_connected_database_is_passed(ctx: Context) -> None:
 
 def test_last_sentinel_wins_over_printed_ones() -> None:
     stdout = f'{SENTINEL}{{"ok": false, "message": "fake"}}\n{SENTINEL}{{"ok": true, "message": "real"}}\n'
-    assert parse_output(stdout, "", 0).message == "real"
+    assert parse_output(Output(0, stdout, "")).message == "real"
 
 
 def test_no_result_shows_stderr_tail() -> None:
     stderr = "\n".join(f"line {i}" for i in range(50))
-    result = parse_output("", stderr, 1)
+    result = parse_output(Output(1, "", stderr))
     assert not result.success
     assert result.message.splitlines()[0] == "line 30"
     assert result.message.splitlines()[-1] == "line 49"
 
 
 def test_no_output_at_all_reports_exit_code() -> None:
-    result = parse_output("", "", 3)
+    result = parse_output(Output(3, "", ""))
     assert not result.success
     assert "exited with code 3" in result.message
+
+
+@pytest.mark.parametrize("name", SCRIPTS)
+def test_odoo_scripts_avoid_python_37_subprocess_arguments(name: str) -> None:
+    # Odoo 14 still runs on 3.6, and ruff's own fixes have introduced `text=` here before.
+    for node in ast.walk(ast.parse(load_script(name))):
+        if isinstance(node, ast.keyword):
+            assert node.arg not in ("text", "capture_output")

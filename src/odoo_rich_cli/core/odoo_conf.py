@@ -14,10 +14,8 @@ _UNSET = {"", "false", "none"}
 
 @dataclass(frozen=True)
 class OdooConf:
-    path: Path
     db_name: str
     addons_path: tuple[str, ...]
-    list_db: bool
     db_host: str
     db_port: str
     db_user: str
@@ -42,10 +40,8 @@ def read_conf(path: Path) -> OdooConf:
 
     addons = tuple(p.strip() for p in get("addons_path").split(",") if p.strip())
     return OdooConf(
-        path=path,
         db_name=get("db_name"),
         addons_path=addons,
-        list_db=parser.get("options", "list_db", fallback="True").strip().lower() != "false",
         db_host=get("db_host"),
         db_port=get("db_port"),
         db_user=get("db_user"),

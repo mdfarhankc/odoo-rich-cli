@@ -9,21 +9,21 @@ from odoo_rich_cli.cli._common import (
     ConfigOpt,
     DatabaseOpt,
     JsonOpt,
-    exit_if_failed,
     finish,
+    require_odoo_version,
     resolve,
+    run_odoo_with_status,
     run_with_status,
+    show_data,
 )
 from odoo_rich_cli.core import operations as ops
-from odoo_rich_cli.core.project import ProjectError
-from odoo_rich_cli.core.runner import run_captured, tail
 
 app = typer.Typer(
     help="List, back up, restore, duplicate, neutralize and drop databases.", no_args_is_help=True
 )
 
 
-def default_backup_path(name: str, suffix: str = ".zip") -> Path:
+def _default_backup_path(name: str, suffix: str) -> Path:
     return Path(f"{name}-{datetime.now():%Y%m%d-%H%M%S}{suffix}").resolve()
 
 
@@ -37,11 +37,7 @@ def list_databases(
     """List databases on the configured PostgreSQL server."""
     c = resolve(ctx, config, database, need_db=False)
     result = run_with_status("Listing databases", c, lambda: ops.db_list(c))
-    exit_if_failed(result)
-    if as_json:
-        ui.print_json(result.data or [])
-        return
-    ui.render_db_list(result.data or [], result.message)
+    show_data(result, as_json, ui.render_db_list)
 
 
 @app.command()
@@ -65,7 +61,7 @@ def backup(
     """Back up a database with its filestore to a zip file."""
     c = resolve(ctx, config, database, need_db=False)
     suffix = ".dump" if no_filestore else ".zip"
-    target = output.resolve() if output else default_backup_path(name, suffix)
+    target = output.resolve() if output else _default_backup_path(name, suffix)
     if not target.parent.is_dir():
         ui.exit_with_error(f"Output directory does not exist: {target.parent}")
 
@@ -151,9 +147,6 @@ def drop(
     finish(run_with_status("Dropping", c, lambda: ops.db_drop(c, name), target=name))
 
 
-NEUTRALIZE_SINCE = 16
-
-
 @app.command()
 def neutralize(
     ctx: typer.Context,
@@ -164,12 +157,10 @@ def neutralize(
 ) -> None:
     """Make a production copy safe: no outgoing mail, crons or payments (Odoo 16+)."""
     c = resolve(ctx, config, database, need_db=False)
-    version = c.backend.odoo_version()
-    if version is None:
-        ui.exit_with_error("Cannot detect the Odoo version; run 'orc doctor'.")
-    if version < NEUTRALIZE_SINCE:
+    version = require_odoo_version(c)
+    if version < ops.NEUTRALIZE_SINCE:
         ui.exit_with_error(
-            f"odoo-bin neutralize exists from Odoo {NEUTRALIZE_SINCE}.0; this project is "
+            f"odoo-bin neutralize exists from Odoo {ops.NEUTRALIZE_SINCE}.0; this project is "
             f"{version}.0. On a restored copy, use 'orc cron off' and disable outgoing mail "
             "servers instead."
         )
@@ -178,11 +169,6 @@ def neutralize(
     ):
         raise typer.Exit()
 
-    try:
-        with ui.status("Neutralizing", name):
-            code, output = run_captured(c, ["neutralize", *c.backend.config_args(), "-d", name])
-    except ProjectError as e:
-        ui.exit_with_error(str(e))
-    if code != 0:
-        ui.exit_with_error(f"odoo-bin neutralize exited with code {code}:\n{tail(output)}")
+    args = ["neutralize", *c.backend.config_args(), "-d", name]
+    run_odoo_with_status("Neutralizing", c, args, database=name)
     ui.show_success(f"Database '{name}' neutralized.")

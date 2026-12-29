@@ -218,6 +218,8 @@ custom_addons = ["custom_addons"]    # what fmt and lint work on
 uc = "module upgrade catering"
 ```
 
+`custom_addons` takes folders of modules or single modules. If your addons folder also holds modules you did not write, list your own (`["custom/sales_ext", "custom/pos_ext"]`) so `orc fmt` never touches the others.
+
 All paths are relative to the file. Values are used in this order: command-line flag, `.orc.toml`, `odoo.conf`.
 
 ### Project commands
@@ -296,9 +298,12 @@ src/odoo_rich_cli/
 │   ├── odoo_conf.py  odoo.conf parsing
 │   ├── backend.py    where Odoo runs: local checkout or Docker Compose service
 │   ├── context.py    resolves config, database and backend for a command
+│   ├── process.py    runs other programs, captured or in the terminal
 │   ├── runner.py     runs scripts in odoo-bin shell and odoo-bin itself
 │   ├── operations.py one function per Odoo operation
+│   ├── diagnostics.py  the checks behind `orc doctor`
 │   ├── i18n.py       translation arguments per Odoo version
+│   ├── project_commands.py  expands `orc -C NAME`
 │   └── setup.py      what `orc init` detects
 ├── odoo_scripts/     scripts executed inside odoo-bin shell (Python 3.6 compatible)
 └── ui.py             terminal output (plain lines and tables)

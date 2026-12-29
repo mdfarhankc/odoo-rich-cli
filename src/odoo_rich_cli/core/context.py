@@ -21,10 +21,6 @@ class Context:
     database: str
     conf: OdooConf | None  # The host odoo.conf; None in Docker mode.
 
-    @property
-    def is_docker(self) -> bool:
-        return isinstance(self.backend, DockerBackend)
-
 
 def resolve_context(
     config: str | None = None,
@@ -37,20 +33,27 @@ def resolve_context(
     if project.settings.docker is not None:
         return _docker_context(project, config, database)
 
-    conf_path = (
-        Path(config).resolve() if config else project.settings.config or project.root / ODOO_CONF
-    )
-    conf = read_conf(conf_path)
-
-    db = database or project.settings.database or conf.db_name
+    path = conf_path(project, config)
+    conf = read_conf(path)
+    db = database_name(project, conf, database)
     if need_db and not db:
         raise ProjectError(
             f"No database specified. Pass -d <database>, set 'database' in {PROJECT_FILE}, "
-            f"or set db_name in {conf_path.name}."
+            f"or set db_name in {path.name}."
         )
 
-    backend = LocalBackend(project, resolve_interpreter(project), conf_path)
-    return Context(project=project, backend=backend, database=db or "", conf=conf)
+    backend = LocalBackend(project, resolve_interpreter(project), path)
+    return Context(project=project, backend=backend, database=db, conf=conf)
+
+
+def conf_path(project: Project, config: str | None) -> Path:
+    if config:
+        return Path(config).resolve()
+    return project.settings.config or project.root / ODOO_CONF
+
+
+def database_name(project: Project, conf: OdooConf, database: str | None) -> str:
+    return database or project.settings.database or conf.db_name
 
 
 def _docker_context(project: Project, config: str | None, database: str | None) -> Context:

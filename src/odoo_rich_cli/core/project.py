@@ -17,6 +17,9 @@ MIN_ODOO_VERSION = 14
 _VERSION_RE = re.compile(r"^version_info\s*=\s*\(\s*(\d+)", re.MULTILINE)
 _VENV_PYTHONS = ("Scripts/python.exe", "bin/python")
 
+# Prints the version of a Python that can run Odoo. Runs on Python 3.6 and later.
+PYTHON_PROBE = "import sys, psycopg2; print('%d.%d' % sys.version_info[:2])"
+
 
 class ProjectError(Exception):
     pass
@@ -90,6 +93,15 @@ def load_settings(path: Path) -> "Settings":
         raise ProjectError(f"Invalid settings in {path}:\n{describe_errors(e)}") from e
 
 
+def custom_module(project: Project, name: str) -> Path | None:
+    """A module from custom_addons, whose entries are module folders or folders of modules."""
+    for entry in project.settings.custom_addons:
+        for folder in (entry / name, entry):
+            if folder.name == name and (folder / "__manifest__.py").is_file():
+                return folder
+    return None
+
+
 def odoo_version(project: Project) -> int | None:
     """Major version from the local checkout; None for Docker projects or when unreadable."""
     if project.odoo_dir is None:
@@ -102,22 +114,29 @@ def odoo_version(project: Project) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def min_python(odoo: int | None) -> tuple[int, int]:
+    """Oldest Python the Odoo series supports (python_requires in its setup.py)."""
+    if odoo is None or odoo <= 14:
+        return (3, 6)
+    return (3, 7) if odoo <= 16 else (3, 10)
+
+
 def resolve_interpreter(project: Project) -> Interpreter:
     configured = project.settings.python
     if configured is not None:
-        python = _python_in(configured)
+        python = python_in(configured)
         if python is None:
             raise ProjectError(f"Python from {PROJECT_FILE} not found: {configured}")
         return Interpreter(python, PROJECT_FILE)
 
     venv = os.environ.get("VIRTUAL_ENV")
     if venv:
-        python = _python_in(Path(venv))
+        python = python_in(Path(venv))
         if python is not None:
             return Interpreter(python, "$VIRTUAL_ENV")
 
     for name in (".venv", "venv"):
-        python = _python_in(project.root / name)
+        python = python_in(project.root / name)
         if python is not None:
             return Interpreter(python, f"./{name}")
 
@@ -131,7 +150,8 @@ def resolve_interpreter(project: Project) -> Interpreter:
     )
 
 
-def _python_in(path: Path) -> Path | None:
+def python_in(path: Path) -> Path | None:
+    """The interpreter of a virtualenv folder, or `path` itself when it is an executable."""
     if path.is_file():
         return path
     for rel in _VENV_PYTHONS:

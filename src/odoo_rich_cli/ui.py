@@ -1,6 +1,8 @@
 import io
 import json
 import sys
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Any, NoReturn
 
 import typer
@@ -62,6 +64,14 @@ def show_note(message: str) -> None:
     err_console.print(Text(message, style="dim"))
 
 
+def show_created(path: Path) -> None:
+    console.print(Text.assemble(("Created ", "green"), str(path)))
+
+
+def show_skipped(path: Path) -> None:
+    console.print(Text.assemble(("Skipped ", "yellow"), f"{path} (already exists)"))
+
+
 def show_warning(message: str) -> None:
     err_console.print(Text.assemble(("Warning: ", "yellow"), message))
 
@@ -99,7 +109,7 @@ def _summary(message: str) -> None:
     console.print(Text(message, style="dim"))
 
 
-def render_module_info(data: dict[str, Any]) -> None:
+def render_module_info(data: dict[str, Any], _message: str) -> None:
     table = _table("", "", show_header=False)
     table.columns[0].style = "bold"
 
@@ -168,7 +178,7 @@ def render_db_list(data: list[str], message: str) -> None:
     _summary(message)
 
 
-def render_checks(rows: list[tuple[str, bool | None, str]]) -> None:
+def render_checks(rows: Sequence[tuple[str, bool | None, str]]) -> None:
     """Rows of (check, passed, detail). passed=None renders as a warning."""
     marks = {
         True: _text("ok", "green"),

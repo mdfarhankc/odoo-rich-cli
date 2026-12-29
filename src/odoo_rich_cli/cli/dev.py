@@ -9,9 +9,9 @@ from odoo_rich_cli import ui
 from odoo_rich_cli.cli._common import (
     ConfigOpt,
     DatabaseOpt,
-    exit_if_failed,
+    data_or_exit,
+    exit_on_project_error,
     finish,
-    port_in_use,
     resolve,
     run_with_status,
 )
@@ -19,10 +19,15 @@ from odoo_rich_cli.cli._complete import complete_module
 from odoo_rich_cli.core import operations as ops
 from odoo_rich_cli.core.backend import DockerBackend
 from odoo_rich_cli.core.context import Context
-from odoo_rich_cli.core.project import ProjectError, find_project, resolve_interpreter
-from odoo_rich_cli.core.runner import run_command, run_odoo
+from odoo_rich_cli.core.diagnostics import port_in_use
+from odoo_rich_cli.core.process import CANCELLED, attach
+from odoo_rich_cli.core.project import find_project, resolve_interpreter
+from odoo_rich_cli.core.runner import attach_odoo
 
-CANCELLED = 130
+app = typer.Typer()
+
+_PORT_FLAGS = ("-p", "--http-port", "--xmlrpc-port")
+_NO_SERVER_FLAGS = ("--no-http", "--stop-after-init")
 
 
 def _conn_args(c: Context) -> list[str]:
@@ -32,18 +37,9 @@ def _conn_args(c: Context) -> list[str]:
     return args
 
 
-def _run(cmd: list[str], cwd: Path) -> int:
-    try:
-        return run_command(cmd, cwd)
-    except ProjectError as e:
-        ui.exit_with_error(str(e))
-
-
-def _run_odoo(c: Context, args: list[str]) -> int:
-    try:
-        return run_odoo(c, args)
-    except ProjectError as e:
-        ui.exit_with_error(str(e))
+def _attach_odoo(c: Context, args: list[str]) -> int:
+    with exit_on_project_error():
+        return attach_odoo(c, args)
 
 
 def _exit_with_code(code: int) -> None:
@@ -54,6 +50,7 @@ def _exit_with_code(code: int) -> None:
         raise typer.Exit(code)
 
 
+@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
 def run(ctx: typer.Context, config: ConfigOpt = None, database: DatabaseOpt = None) -> None:
     """Start the Odoo server. Extra arguments go to odoo-bin.
 
@@ -66,7 +63,8 @@ def run(ctx: typer.Context, config: ConfigOpt = None, database: DatabaseOpt = No
                 "In Docker mode the server runs as the compose service; put odoo-bin arguments "
                 "in the compose file. Running it without them: orc run"
             )
-        _exit_with_code(_run(c.backend.serve_command(), c.backend.cwd))
+        with exit_on_project_error():
+            _exit_with_code(attach(c.backend.serve_command(), c.backend.cwd))
         return
     if c.conf is not None:
         port = requested_port(ctx.args, c.conf.http_port)
@@ -74,11 +72,7 @@ def run(ctx: typer.Context, config: ConfigOpt = None, database: DatabaseOpt = No
             ui.exit_with_error(
                 f"Port {port} is in use (Odoo already running?). Stop it, or pass --http-port."
             )
-    _exit_with_code(_run_odoo(c, [*_conn_args(c), *ctx.args]))
-
-
-_PORT_FLAGS = ("-p", "--http-port", "--xmlrpc-port")
-_NO_SERVER_FLAGS = ("--no-http", "--stop-after-init")
+    _exit_with_code(_attach_odoo(c, [*_conn_args(c), *ctx.args]))
 
 
 def requested_port(args: list[str], default: int) -> int | None:
@@ -94,12 +88,14 @@ def requested_port(args: list[str], default: int) -> int | None:
     return int(port) if port.isdigit() else None
 
 
+@app.command()
 def shell(ctx: typer.Context, config: ConfigOpt = None, database: DatabaseOpt = None) -> None:
     """Open an interactive odoo-bin shell on the configured database."""
     c = resolve(ctx, config, database)
-    _exit_with_code(_run_odoo(c, ["shell", *_conn_args(c), "--no-http"]))
+    _exit_with_code(_attach_odoo(c, ["shell", *_conn_args(c), "--no-http"]))
 
 
+@app.command("exec")
 def exec_script(
     ctx: typer.Context,
     file: Annotated[
@@ -147,6 +143,7 @@ def parse_params(items: list[str]) -> dict[str, Any]:
     return params
 
 
+@app.command()
 def test(
     ctx: typer.Context,
     modules: Annotated[
@@ -164,16 +161,11 @@ def test(
 ) -> None:
     """Run module tests (odoo-bin --test-enable --stop-after-init)."""
     c = resolve(ctx, config, database)
-    states = run_with_status("Checking modules", c, lambda: ops.module_states(c, modules))
-    exit_if_failed(states)
-    found: dict[str, str] = states.data or {}
-
-    missing = [m for m in modules if m not in found]
-    if missing:
-        ui.exit_with_error(
-            f"Module(s) not found: {', '.join(missing)}. Run 'orc module update-list' first."
-        )
-    not_installed = [m for m in modules if found[m] != "installed"]
+    checked = run_with_status("Checking modules", c, lambda: ops.module_states(c, modules))
+    states: dict[str, str] = data_or_exit(checked)
+    if missing := [m for m in modules if m not in states]:
+        ui.exit_with_error(ops.modules_not_found(missing))
+    not_installed = [m for m in modules if states[m] != "installed"]
     if not_installed and not install:
         ui.exit_with_error(
             f"Not installed: {', '.join(not_installed)}. Pass --install to install and test them."
@@ -188,15 +180,15 @@ def test(
     if tags:
         args += ["--test-tags", tags]
 
-    code = _run_odoo(c, args)
+    code = _attach_odoo(c, args)
     if code == CANCELLED:
-        _exit_with_code(code)
-        return
+        ui.exit_with_error("Tests cancelled.", code)
     if code != 0:
         ui.exit_with_error(f"Tests failed or modules failed to load (odoo-bin exit code {code}).")
     ui.show_success("All tests passed.")
 
 
+@app.command()
 def scaffold(
     name: Annotated[str, typer.Argument(help="Technical name of the new module.")],
     path: Annotated[
@@ -216,28 +208,15 @@ def scaffold(
     if (dest / name).exists():
         ui.exit_with_error(f"Already exists: {dest / name}")
 
-    try:
+    with exit_on_project_error():
         project = find_project()
         if project.is_docker or project.odoo_bin is None:
             ui.exit_with_error(
                 "scaffold needs a local odoo-bin; in Docker mode the container's paths are unknown."
             )
         python = resolve_interpreter(project)
-    except ProjectError as e:
-        ui.exit_with_error(str(e))
-
-    args = ["scaffold", *(["-t", template] if template else []), name, str(dest)]
-    code = _run([str(python.path), str(project.odoo_bin), *args], project.root)
+        args = ["scaffold", *(["-t", template] if template else []), name, str(dest)]
+        code = attach([str(python.path), str(project.odoo_bin), *args], project.root)
     if code != 0:
         ui.exit_with_error(f"odoo-bin scaffold failed (exit code {code}).")
     ui.show_success(f"Module created at {dest / name}")
-
-
-def register(app: typer.Typer) -> None:
-    app.command("run", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(
-        run
-    )
-    app.command("shell")(shell)
-    app.command("exec")(exec_script)
-    app.command("test")(test)
-    app.command("scaffold")(scaffold)
