@@ -1,0 +1,10 @@
+# These files run inside `odoo-bin shell` on the project's Python (3.6+ for Odoo 14).
+# ruff's oldest target is py37; 3.6 and 3.7 share the syntax these scripts use.
+extend = "../../../pyproject.toml"
+target-version = "py37"
+builtins = ["env", "params"]
+
+[lint]
+# %-formatting is kept deliberately: simple and identical on every Python these scripts run on.
+# UP021 would replace universal_newlines with `text`, which Python 3.6 does not have.
+ignore = ["UP021", "UP031"]

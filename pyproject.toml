@@ -1,11 +1,11 @@
 [project]
 name = "odoo-rich-cli"
 dynamic = ["version"]
-description = "A Rich-powered CLI for everyday Odoo development tasks."
+description = "Everyday Odoo development tasks from the command line."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
     { name = "Mohammed Farhan KC", email = "kcfarhan123@gmail.com" },
 ]
@@ -42,11 +42,11 @@ classifiers = [
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development",
     "Topic :: Software Development :: Libraries",
     "Topic :: Software Development :: Libraries :: Python Modules",
@@ -54,8 +54,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "rich >= 13.0.0",
-    "typer >= 0.9.0",
+    "pydantic >= 2.12.0",
+    "rich >= 15.0.0",
+    "typer >= 0.30.0",
 ]
 
 [project.urls]
@@ -66,14 +67,14 @@ Issues = "https://github.com/mdfarhankc/odoo-rich-cli/issues"
 Changelog = "https://github.com/mdfarhankc/odoo-rich-cli/blob/main/release-notes.md"
 
 [project.scripts]
-orc = "odoo_rich_cli.app:app"
-odoo-rich-cli = "odoo_rich_cli.app:app"
+orc = "odoo_rich_cli.cli:entrypoint"
+odoo-rich-cli = "odoo_rich_cli.cli:entrypoint"
 
 [dependency-groups]
 dev = [
-    "ruff >= 0.6.0",
-    "mypy >= 1.4.0",
-    "pytest >= 8.0.0",
+    "ruff >= 0.17.0",
+    "mypy >= 2.5.0",
+    "pytest >= 9.2.0",
 ]
 
 [build-system]
@@ -85,6 +86,7 @@ path = "src/odoo_rich_cli/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/odoo_rich_cli"]
+exclude = ["src/odoo_rich_cli/odoo_scripts/ruff.toml"]
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -100,14 +102,12 @@ addopts = ["--strict-markers", "--strict-config"]
 testpaths = ["tests"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 files = ["src/odoo_rich_cli"]
+# Payloads executed inside odoo-bin shell, where `env` and `params` are injected.
+exclude = ["src/odoo_rich_cli/odoo_scripts/"]
 strict = true
 pretty = true
-
-[[tool.mypy.overrides]]
-module = ["typer.*", "rich.*"]
-ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 100
@@ -127,11 +127,7 @@ select = [
 ]
 ignore = [
     "E501",
-    "B008",
 ]
-
-[tool.ruff.lint.per-file-ignores]
-"src/odoo_rich_cli/__init__.py" = ["E402"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["odoo_rich_cli"]
