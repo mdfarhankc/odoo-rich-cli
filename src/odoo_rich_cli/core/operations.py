@@ -1,24 +1,101 @@
 import base64
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from odoo_rich_cli.core.context import Context
 from odoo_rich_cli.core.project import ProjectError
-from odoo_rich_cli.core.runner import ShellResult, load_script, run_script
+from odoo_rich_cli.core.runner import (
+    ShellResult,
+    load_script,
+    run_captured,
+    run_script,
+    tail,
+)
 
 ModuleAction = Literal["install", "upgrade", "uninstall"]
 ModuleState = Literal["", "installed", "uninstalled"]
 
+PARTIAL_UPDATE_NOTE = (
+    "Odoo commits each module as it goes, so modules loaded before this error may already be "
+    "changed. Fix the error and run the same command again."
+)
+
 
 def module_action(ctx: Context, action: ModuleAction, modules: Sequence[str]) -> ShellResult:
-    unique = list(dict.fromkeys(modules))
-    return run_script(ctx, load_script("module_action"), {"action": action, "modules": unique})
+    names = list(dict.fromkeys(modules))
+    if action == "uninstall":
+        return run_script(ctx, load_script("module_uninstall"), {"modules": names})
+    return _update_modules(ctx, action, names)
+
+
+def _update_modules(
+    ctx: Context, action: Literal["install", "upgrade"], names: list[str]
+) -> ShellResult:
+    """Install or upgrade with odoo-bin -i/-u, which creates new columns before using them.
+
+    odoo-bin ignores unknown modules, and -u ignores ones that are not installed, while still
+    exiting 0. So the names are checked before, and the resulting states after.
+    """
+    checked = module_states(ctx, names)
+    if not checked.success:
+        return checked
+    states: dict[str, str] = checked.data or {}
+    if problem := _update_problem(action, names, states):
+        return ShellResult(False, problem)
+
+    skipped = [n for n in names if states[n] == "installed"] if action == "install" else []
+    todo = [n for n in names if n not in skipped]
+    note = f" Already installed: {', '.join(skipped)}." if skipped else ""
+    if not todo:
+        return ShellResult(True, f"Nothing to do.{note}")
+
+    flag, done = ("-i", "installed") if action == "install" else ("-u", "upgraded")
+    args = [*ctx.backend.config_args(), "-d", ctx.database, flag, ",".join(todo)]
+    try:
+        code, output = run_captured(ctx, [*args, "--stop-after-init", "--no-http"])
+    except ProjectError as e:
+        return ShellResult(False, str(e))
+    if code != 0:
+        return ShellResult(False, f"{tail(output)}\n{PARTIAL_UPDATE_NOTE}")
+
+    after = module_states(ctx, todo)
+    if not after.success:
+        return after
+    unfinished = [
+        f"{n} ({(after.data or {}).get(n)})"
+        for n in todo
+        if (after.data or {}).get(n) != "installed"
+    ]
+    if unfinished:
+        return ShellResult(
+            False, f"{tail(output)}\nOdoo finished without completing: {', '.join(unfinished)}."
+        )
+    return ShellResult(True, f"{', '.join(todo)} {done}.{note}")
+
+
+def _update_problem(action: str, names: list[str], states: dict[str, str]) -> str:
+    if missing := [n for n in names if n not in states]:
+        return (
+            f"Module(s) not found: {', '.join(missing)}. "
+            "Run 'orc module update-list' if they were just added."
+        )
+    if blocked := [n for n in names if states[n] == "uninstallable"]:
+        return f"Not installable: {', '.join(blocked)}."
+    if action == "upgrade" and (
+        idle := [n for n in names if states[n] in ("uninstalled", "to install")]
+    ):
+        return f"Not installed, cannot upgrade: {', '.join(idle)}."
+    return ""
 
 
 def module_states(ctx: Context, modules: Sequence[str]) -> ShellResult:
-    return run_script(ctx, load_script("module_states"), {"modules": list(modules)})
+    """State of each known module, read with SQL so it works before a pending upgrade."""
+    if not ctx.database:
+        return ShellResult(False, "No database specified. Pass -d <database>.")
+    params = {"database": ctx.database, "modules": list(modules)}
+    return run_script(ctx, load_script("module_states"), params, needs_env=False)
 
 
 def i18n_check(
@@ -38,6 +115,13 @@ def i18n_import(
         "overwrite": overwrite,
     }
     return run_script(ctx, load_script("i18n_import"), params)
+
+
+def module_outdated(ctx: Context) -> ShellResult:
+    if not ctx.database:
+        return ShellResult(False, "No database specified. Pass -d <database>.")
+    params = {"database": ctx.database}
+    return run_script(ctx, load_script("module_outdated"), params, needs_env=False)
 
 
 def module_info(ctx: Context, module: str) -> ShellResult:
@@ -72,8 +156,8 @@ def cron_off(ctx: Context) -> ShellResult:
     return run_script(ctx, load_script("cron_off"))
 
 
-def exec_file(ctx: Context, source: str) -> ShellResult:
-    return run_script(ctx, source)
+def exec_file(ctx: Context, source: str, params: Mapping[str, Any] | None = None) -> ShellResult:
+    return run_script(ctx, source, params)
 
 
 # Database operations call odoo.service.db directly and work without a loaded database.
@@ -83,11 +167,14 @@ def db_list(ctx: Context) -> ShellResult:
     return run_script(ctx, load_script("db_list"), needs_env=False)
 
 
-def db_backup(ctx: Context, name: str, dest: Path) -> ShellResult:
-    temp = ctx.backend.temp_path(".zip")
-    result = run_script(
-        ctx, load_script("db_backup"), {"name": name, "output": temp}, needs_env=False
-    )
+NATIVE_NEUTRALIZE_SINCE = 16
+
+
+def db_backup(ctx: Context, name: str, dest: Path, *, filestore: bool = True) -> ShellResult:
+    backup_format = "zip" if filestore else "dump"
+    temp = ctx.backend.temp_path(f".{backup_format}")
+    params = {"name": name, "output": temp, "format": backup_format}
+    result = run_script(ctx, load_script("db_backup"), params, needs_env=False)
     if not result.success:
         ctx.backend.remove(temp)
         return result
@@ -98,21 +185,32 @@ def db_backup(ctx: Context, name: str, dest: Path) -> ShellResult:
     return ShellResult(True, f"Database '{name}' backed up to {dest}.")
 
 
-def db_restore(ctx: Context, name: str, source: Path, *, copy: bool) -> ShellResult:
+def db_restore(
+    ctx: Context, name: str, source: Path, *, copy: bool, neutralize: bool = False
+) -> ShellResult:
+    """Restore `source` as `name`; with neutralize, make the copy safe (native on 16+)."""
+    native = neutralize and (ctx.backend.odoo_version() or 0) >= NATIVE_NEUTRALIZE_SINCE
     try:
         path = ctx.backend.copy_in(source)
     except ProjectError as e:
         return ShellResult(False, str(e))
     try:
-        params = {"name": name, "input": path, "copy": copy}
+        params = {"name": name, "input": path, "copy": copy, "neutralize": native}
         result = run_script(ctx, load_script("db_restore"), params, needs_env=False)
     finally:
         ctx.backend.remove(path)
-    return (
-        replace(result, message=f"Database '{name}' restored from {source}.")
-        if result.success
-        else result
-    )
+    if not result.success:
+        return result
+
+    message = f"Database '{name}' restored from {source}."
+    if native:
+        return ShellResult(True, f"{message} Neutralized.")
+    if neutralize:
+        legacy = run_script(replace(ctx, database=name), load_script("neutralize_legacy"))
+        if not legacy.success:
+            return ShellResult(False, f"{message} Neutralizing failed: {legacy.message}")
+        return ShellResult(True, f"{message} Neutralized: {legacy.message}")
+    return ShellResult(True, message)
 
 
 def db_duplicate(ctx: Context, source: str, target: str) -> ShellResult:

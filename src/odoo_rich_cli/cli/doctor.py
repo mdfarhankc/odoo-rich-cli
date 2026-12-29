@@ -2,7 +2,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -11,10 +10,10 @@ from typing import Literal
 import typer
 
 from odoo_rich_cli import ui
-from odoo_rich_cli.cli._common import ConfigOpt, DatabaseOpt, JsonOpt, RootOptions
+from odoo_rich_cli.cli._common import ConfigOpt, DatabaseOpt, JsonOpt, RootOptions, port_in_use
 from odoo_rich_cli.core.backend import DockerBackend, explain_docker_failure
 from odoo_rich_cli.core.context import resolve_context
-from odoo_rich_cli.core.odoo_conf import ODOO_CONF, OdooConf, read_conf
+from odoo_rich_cli.core.odoo_conf import ODOO_CONF, OdooConf, addons_dir, read_conf
 from odoo_rich_cli.core.project import (
     MIN_ODOO_VERSION,
     PROJECT_FILE,
@@ -153,18 +152,12 @@ def _conf_rows(
     db = database or project.settings.database or conf.db_name
     rows.append(("Database", True, db) if db else ("Database", None, "none set (pass -d)"))
 
-    missing = [p for p in conf.addons_path if not _addons_dir(project, p).is_dir()]
+    missing = [p for p in conf.addons_path if not addons_dir(project.root, p).is_dir()]
     if missing:
         rows.append(("Addons paths", False, "missing: " + ", ".join(missing)))
     else:
         rows.append(("Addons paths", True, f"{len(conf.addons_path)} path(s) found"))
     return conf
-
-
-def _addons_dir(project: Project, value: str) -> Path:
-    # Mirrors Odoo: expand ~ and $VARS; relative paths resolve from the working directory,
-    # which orc sets to the project root.
-    return project.root / os.path.expandvars(os.path.expanduser(value))
 
 
 def _postgres_probe(
@@ -206,11 +199,9 @@ def _local_wkhtmltopdf(conf: OdooConf) -> tuple[str | None, str]:
 
 
 def _port_row(port: int) -> Row:
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-            return ("Port", None, f"{port} is in use (Odoo already running?)")
-    except OSError:
-        return ("Port", True, f"{port} is free")
+    if port_in_use(port):
+        return ("Port", None, f"{port} is in use (Odoo already running?)")
+    return ("Port", True, f"{port} is free")
 
 
 # --- Docker projects ---

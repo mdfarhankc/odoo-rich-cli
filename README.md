@@ -16,6 +16,14 @@ uv tool install odoo-rich-cli
 pipx install odoo-rich-cli
 ```
 
+Turn on tab completion for your shell (PowerShell, bash, zsh or fish), then open a new terminal:
+
+```bash
+orc --install-completion
+```
+
+TAB then completes commands, options, module names (`orc module upgrade cat<TAB>`) and your [project commands](#project-commands) (`orc -C <TAB>`).
+
 Try it without installing:
 
 ```bash
@@ -36,18 +44,21 @@ orc module install sale      # run any command; `orc` alone lists them
 | Command | Description |
 |---|---|
 | `orc run [odoo-bin args]` | Start the server; extra arguments go to odoo-bin |
+| `orc -C NAME` | Run a [project command](#project-commands) from `.orc.toml` |
 | `orc shell` | Interactive `odoo-bin shell` on the configured database |
-| `orc exec FILE` | Run a Python script inside odoo-bin shell |
+| `orc exec FILE [--param KEY=VALUE]` | Run a Python script inside odoo-bin shell |
 | `orc test MODULE... [--tags T] [--install]` | Run module tests |
 | `orc scaffold NAME [--path P] [--template T]` | Create a module with `odoo-bin scaffold` |
 | `orc doctor [--json]` | Check Python, odoo.conf, PostgreSQL, database version, wkhtmltopdf, port |
 | `orc module install\|upgrade\|uninstall MODULE...` | Change modules (several at once) |
 | `orc module info MODULE [--json]` | State, version, dependencies, dependents |
 | `orc module list [--installed\|--uninstalled] [--json]` | List modules |
+| `orc module outdated [--json]` | Modules whose version on disk is newer than in the database |
+| `orc module upgrade --outdated` | Upgrade all of those |
 | `orc module update-list` | Refresh the module list from the addons paths |
 | `orc db list [--json]` | Databases on the server |
-| `orc db backup NAME [-o FILE]` | Back up a database with its filestore |
-| `orc db restore NAME FILE [--copy]` | Restore a backup |
+| `orc db backup NAME [-o FILE] [--no-filestore]` | Back up a database, with or without its filestore |
+| `orc db restore NAME FILE [--copy\|--safe]` | Restore a backup; `--safe` also neutralizes the copy |
 | `orc db duplicate SOURCE TARGET` | Copy a database |
 | `orc db neutralize NAME [-y]` | Make a production copy safe (Odoo 16+, asks first) |
 | `orc db drop NAME [-y]` | Drop a database (asks first) |
@@ -83,11 +94,15 @@ orc shell                             # interactive shell with env ready
 ```bash
 orc module install sale stock         # one Odoo start for both
 orc module upgrade my_module
+orc module outdated                   # what needs upgrading after a git pull
+orc module upgrade --outdated
 orc module uninstall my_module
 orc module info sale
 orc module list --installed
 orc module update-list                # after adding a new module to the addons path
 ```
+
+Installs and upgrades run `odoo-bin -i/-u ... --stop-after-init`, so new columns are created before any code uses them. `outdated` relies on the version in each manifest being raised when a module changes.
 
 orc checks module names and states before changing anything: unknown names, modules that are not installable, and upgrades of modules that are not installed fail with a clear message instead of silently doing nothing.
 
@@ -107,7 +122,9 @@ The exit code is odoo-bin's, so `orc test` works in CI.
 orc db list
 orc db backup my_db                   # ./my_db-<timestamp>.zip
 orc db backup my_db -o /backups/my_db.zip
+orc db backup my_db --no-filestore    # .dump, no attachments: smaller and faster
 orc db restore my_copy /backups/my_db.zip --copy
+orc db restore my_copy /backups/my_db.zip --safe   # copy, then disable mail, crons, payments
 orc db duplicate prod_copy staging
 orc db drop scratch -y
 ```
@@ -120,7 +137,7 @@ After restoring a production copy, make it safe (Odoo 16 and later):
 orc db neutralize my_copy             # disables outgoing mail, crons and payment providers
 ```
 
-Odoo 14 and 15 have no neutralize; orc says so and points to `orc cron off`.
+Odoo 14 and 15 have no neutralize; orc says so and points to `orc cron off`. `db restore --safe` works there too: orc applies the main rules of Odoo 16's neutralize itself and lists what it changed.
 
 ### Scheduled actions
 
@@ -152,7 +169,7 @@ orc i18n import /tmp/ar.po -l ar_001 --overwrite
 orc exec fix_data.py
 ```
 
-The script runs inside `odoo-bin shell` with `env` available. Call `env.cr.commit()` to keep changes. Set `_result` to report back:
+The script runs inside `odoo-bin shell` with `env` available. Values given with `--param partner_id=42` are in `params["partner_id"]`. Call `env.cr.commit()` to keep changes. Set `_result` to report back:
 
 ```python
 partners = env["res.partner"].search([("email", "=", False)])
@@ -196,9 +213,33 @@ database = "my_db"                   # default database
 odoo_bin = "odoo/odoo-bin"           # when Odoo lives in a subfolder
 python = ".venv"                     # a venv folder or a python executable
 custom_addons = ["custom_addons"]    # what fmt and lint work on
+
+[commands]                           # keep tables last in the file
+uc = "module upgrade catering"
 ```
 
 All paths are relative to the file. Values are used in this order: command-line flag, `.orc.toml`, `odoo.conf`.
+
+### Project commands
+
+Give the commands you repeat in a project a short name, and share them with your team through `.orc.toml`:
+
+```toml
+[commands]
+uc = "module upgrade catering"
+tc = "test catering --tags /catering"
+fresh = "-d staging module upgrade --outdated"
+```
+
+```bash
+orc -C uc                    # orc module upgrade catering
+orc -C uc -d staging         # anything after the name is added to the command
+```
+
+- orc prints the full command before running it (on stderr, so `--json` output stays clean).
+- A command is one orc command line, with or without the leading `orc`. It cannot run other programs or another project command.
+- Mind the case: `-C` is a project command, `-c` is the odoo.conf path. If you mix them up, orc suggests the right one.
+- Relative paths in a command, such as a script for `exec`, are resolved from the folder you run it in.
 
 ### Odoo in Docker
 
@@ -230,6 +271,8 @@ config = "/etc/odoo/odoo.conf"            # optional; path inside the container
 
 Most commands pipe a small script into `odoo-bin shell -c <conf> -d <db> --no-http`, using the project's Python, and read a JSON result line back. Inputs are passed as JSON data, never formatted into code, so names with quotes or non-ASCII characters are safe. The scripts live in `src/odoo_rich_cli/odoo_scripts/` and are written to run on Python 3.6 (Odoo 14).
 
+Module installs and upgrades are the exception: they use `odoo-bin -i/-u`. The checks around them, and the database commands, query PostgreSQL without loading Odoo's models, so they also work right after a code update, when the database does not have the new columns yet. Other commands need an upgraded database and say so.
+
 `run`, `shell`, `test` and `scaffold` call `odoo-bin` directly with your terminal attached. In Docker mode every command goes through `docker compose exec` instead; nothing else changes.
 
 ## Development
@@ -249,6 +292,7 @@ src/odoo_rich_cli/
 ├── cli/              Typer commands, one module per group
 ├── core/
 │   ├── project.py    project discovery, .orc.toml, Odoo version, Python selection
+│   ├── settings.py   .orc.toml schema (Pydantic)
 │   ├── odoo_conf.py  odoo.conf parsing
 │   ├── backend.py    where Odoo runs: local checkout or Docker Compose service
 │   ├── context.py    resolves config, database and backend for a command

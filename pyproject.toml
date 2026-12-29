@@ -54,8 +54,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    "pydantic >= 2.12.0",
     "rich >= 15.0.0",
-    "typer >= 0.29.0",
+    "typer >= 0.30.0",
 ]
 
 [project.urls]
@@ -66,8 +67,8 @@ Issues = "https://github.com/mdfarhankc/odoo-rich-cli/issues"
 Changelog = "https://github.com/mdfarhankc/odoo-rich-cli/blob/main/release-notes.md"
 
 [project.scripts]
-orc = "odoo_rich_cli.cli:app"
-odoo-rich-cli = "odoo_rich_cli.cli:app"
+orc = "odoo_rich_cli.cli:entrypoint"
+odoo-rich-cli = "odoo_rich_cli.cli:entrypoint"
 
 [dependency-groups]
 dev = [

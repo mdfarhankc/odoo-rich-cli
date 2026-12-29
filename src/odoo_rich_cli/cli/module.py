@@ -12,13 +12,19 @@ from odoo_rich_cli.cli._common import (
     resolve,
     run_with_status,
 )
+from odoo_rich_cli.cli._complete import complete_module
 from odoo_rich_cli.core import operations as ops
 from odoo_rich_cli.core.operations import ModuleAction, ModuleState
 
 app = typer.Typer(help="Install, upgrade, uninstall and inspect modules.", no_args_is_help=True)
 
-ModulesArg = Annotated[list[str], typer.Argument(help="Technical names of the modules.")]
-ModuleArg = Annotated[str, typer.Argument(help="Technical name of the module.")]
+ModulesArg = Annotated[
+    list[str],
+    typer.Argument(help="Technical names of the modules.", autocompletion=complete_module),
+]
+ModuleArg = Annotated[
+    str, typer.Argument(help="Technical name of the module.", autocompletion=complete_module)
+]
 
 
 def _module_action(
@@ -46,10 +52,54 @@ def install(
 
 @app.command()
 def upgrade(
-    ctx: typer.Context, modules: ModulesArg, config: ConfigOpt = None, database: DatabaseOpt = None
+    ctx: typer.Context,
+    modules: Annotated[
+        list[str] | None,
+        typer.Argument(help="Technical names of the modules.", autocompletion=complete_module),
+    ] = None,
+    outdated: Annotated[
+        bool,
+        typer.Option("--outdated", help="Upgrade every module whose version on disk is newer."),
+    ] = False,
+    config: ConfigOpt = None,
+    database: DatabaseOpt = None,
 ) -> None:
     """Upgrade installed modules."""
-    _module_action(ctx, "upgrade", "Upgrading", modules, config, database)
+    if bool(modules) == outdated:
+        ui.exit_with_error("Give module names or --outdated (one of the two).")
+    if modules:
+        _module_action(ctx, "upgrade", "Upgrading", modules, config, database)
+        return
+
+    c = resolve(ctx, config, database)
+    found = run_with_status("Checking versions", c, lambda: ops.module_outdated(c))
+    exit_if_failed(found)
+    names = [row["name"] for row in found.data or []]
+    if not names:
+        ui.show_success("Nothing to upgrade.")
+        return
+    result = run_with_status(
+        "Upgrading", c, lambda: ops.module_action(c, "upgrade", names), target=", ".join(names)
+    )
+    finish(result)
+
+
+@app.command()
+def outdated(
+    ctx: typer.Context,
+    config: ConfigOpt = None,
+    database: DatabaseOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """List installed modules whose version on disk is newer than in the database."""
+    c = resolve(ctx, config, database)
+    result = run_with_status("Checking versions", c, lambda: ops.module_outdated(c))
+    exit_if_failed(result)
+    rows = result.data or []
+    if as_json:
+        ui.print_json(rows)
+        return
+    ui.render_outdated(rows, result.message)
 
 
 @app.command()

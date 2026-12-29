@@ -1,4 +1,5 @@
 import json
+import socket
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -8,6 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from odoo_rich_cli.cli import app
+from odoo_rich_cli.cli.dev import parse_params, requested_port
 from odoo_rich_cli.core.context import Context
 from odoo_rich_cli.core.runner import ShellResult
 
@@ -126,7 +128,8 @@ def test_reset_password_prompts_hidden(project: Path) -> None:
 
 
 def test_run_passes_extra_arguments(project: Path, odoo_log: Callable[[], dict[str, Any]]) -> None:
-    result = invoke("run", "--dev", "all")
+    with patch("odoo_rich_cli.cli.dev.port_in_use", return_value=False):
+        result = invoke("run", "--dev", "all")
     assert result.exit_code == 0, result.output
     log = odoo_log()
     assert log["args"] == ["-c", str(project / "odoo.conf"), "-d", "test_db", "--dev", "all"]
@@ -305,3 +308,96 @@ def test_json_errors_stay_on_stderr(project: Path) -> None:
     assert result.exit_code == 1
     assert result.stdout == ""
     assert "Error: Module 'x' not found" in result.stderr
+
+
+# --- plan 3 ---
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ([], 8069),
+        (["-p", "8070"], 8070),
+        (["--http-port=8071"], 8071),
+        (["--dev", "all", "--xmlrpc-port", "8072"], 8072),
+        (["--stop-after-init"], None),
+        (["--no-http"], None),
+    ],
+)
+def test_requested_port(args: list[str], expected: int | None) -> None:
+    assert requested_port(args, 8069) == expected
+
+
+def test_parse_params() -> None:
+    assert parse_params(["id=42", "name=Blue Sky", "ok=true", "ids=[1, 2]", 'q="7"']) == {
+        "id": 42, "name": "Blue Sky", "ok": True, "ids": [1, 2], "q": "7",
+    }  # fmt: skip
+    with pytest.raises(ValueError, match="key=value"):
+        parse_params(["oops"])
+    with pytest.raises(ValueError, match="given twice"):
+        parse_params(["a=1", "a=2"])
+
+
+def test_exec_passes_params_to_the_script(project: Path) -> None:
+    script = project / "s.py"
+    script.write_text('_result = {"ok": True, "message": "id=%s" % params["partner_id"]}\n')
+    result = invoke("exec", str(script), "--param", "partner_id=42")
+    assert result.exit_code == 0, result.output
+    assert "id=42" in result.output
+
+
+def test_run_refuses_a_busy_port(project: Path) -> None:
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        (project / "odoo.conf").write_text(f"[options]\ndb_name = test_db\nhttp_port = {port}\n")
+        result = invoke("run")
+    assert result.exit_code == 1
+    assert f"Port {port} is in use" in result.output
+
+
+def test_upgrade_needs_names_or_outdated(project: Path) -> None:
+    assert invoke("module", "upgrade").exit_code == 1
+    assert invoke("module", "upgrade", "sale", "--outdated").exit_code == 1
+
+
+def test_upgrade_outdated_upgrades_only_those(project: Path) -> None:
+    rows = [{"name": "sale", "installed": "1", "available": "2"}]
+    with (
+        patch(
+            "odoo_rich_cli.cli.module.ops.module_outdated",
+            return_value=ShellResult(True, "1", rows),
+        ),
+        patch("odoo_rich_cli.cli.module.ops.module_action", return_value=OK) as action,
+    ):
+        result = invoke("module", "upgrade", "--outdated")
+    assert result.exit_code == 0, result.output
+    assert action.call_args.args[1:] == ("upgrade", ["sale"])
+
+
+def test_upgrade_outdated_with_nothing_to_do(project: Path) -> None:
+    with (
+        patch(
+            "odoo_rich_cli.cli.module.ops.module_outdated", return_value=ShellResult(True, "0", [])
+        ),
+        patch("odoo_rich_cli.cli.module.ops.module_action") as action,
+    ):
+        result = invoke("module", "upgrade", "--outdated")
+    assert "Nothing to upgrade." in result.output
+    action.assert_not_called()
+
+
+def test_backup_without_filestore(project: Path) -> None:
+    with patch("odoo_rich_cli.cli.db.ops.db_backup", return_value=OK) as backup:
+        invoke("db", "backup", "test_db", "--no-filestore")
+    assert backup.call_args.args[2].suffix == ".dump"
+    assert backup.call_args.kwargs == {"filestore": False}
+
+
+def test_restore_safe_is_a_neutralized_copy(project: Path) -> None:
+    dump = project / "x.dump"
+    dump.write_bytes(b"x")
+    with patch("odoo_rich_cli.cli.db.ops.db_restore", return_value=OK) as restore:
+        invoke("db", "restore", "copy_db", str(dump), "--safe")
+    assert restore.call_args.kwargs == {"copy": True, "neutralize": True}

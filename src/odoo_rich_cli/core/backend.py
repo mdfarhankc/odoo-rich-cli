@@ -11,14 +11,17 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from odoo_rich_cli.core.project import (
-    DockerSettings,
     Interpreter,
     Project,
     ProjectError,
     odoo_version,
 )
+
+if TYPE_CHECKING:
+    from odoo_rich_cli.core.settings import DockerSettings
 
 _ODOO_VERSION_RE = re.compile(r"(\d+)\.\d+")
 DOCKER_TIMEOUT = 60
@@ -118,7 +121,7 @@ class LocalBackend(Backend):
 @dataclass
 class DockerBackend(Backend):
     project: Project
-    docker: DockerSettings
+    docker: "DockerSettings"
     _version: int | None = field(default=None, init=False)
     _version_read: bool = field(default=False, init=False)
 

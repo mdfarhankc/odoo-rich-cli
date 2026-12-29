@@ -1,8 +1,9 @@
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,12 @@ from odoo_rich_cli.core.project import ProjectError
 
 SENTINEL = "__ORC_RESULT__:"
 FAILURE_TAIL_LINES = 20
+
+_SCHEMA_BEHIND_RE = re.compile(r"(column|relation) \S+ does not exist")
+SCHEMA_BEHIND_HINT = (
+    "The code expects columns or tables this database does not have. If you just updated the "
+    "code, upgrade the changed modules first: orc module upgrade MODULE (or --outdated)."
+)
 
 # Runs under the project's Odoo interpreter (Python 3.6+ for Odoo 14), so it must stay 3.6-compatible.
 # odoo-bin shell exec()s stdin with a single dict, so globals() is the shell namespace with `env`.
@@ -75,8 +82,16 @@ def run_script(
     *,
     needs_env: bool = True,
 ) -> ShellResult:
+    """Run a payload in odoo-bin shell.
+
+    With needs_env=False no registry is loaded (-d "" also overrides db_name in odoo.conf).
+    Such payloads work even when the code is ahead of the database schema, where the shell
+    itself fails: it reads the current user on startup, including columns not created yet.
+    """
     args = ["shell", *ctx.backend.config_args(), "--no-http"]
-    if ctx.database:
+    if not needs_env:
+        args += ["-d", ""]
+    elif ctx.database:
         args += ["-d", ctx.database]
 
     cmd = ctx.backend.command(args)
@@ -95,7 +110,15 @@ def run_script(
     result = parse_output(proc.stdout, proc.stderr, proc.returncode)
     if not result.success and (hint := explain_docker_failure(proc.stderr)):
         return ShellResult(False, hint)
+    if not result.success and _SCHEMA_BEHIND_RE.search(result.message):
+        return replace(result, message=f"{_last_line(result.message)}\n{SCHEMA_BEHIND_HINT}")
     return result
+
+
+def _last_line(text: str) -> str:
+    """The exception line of a traceback, without PostgreSQL's LINE/caret context."""
+    lines = [line for line in text.splitlines() if _SCHEMA_BEHIND_RE.search(line)]
+    return lines[-1].strip() if lines else text
 
 
 def run_odoo(ctx: Context, args: Sequence[str]) -> int:

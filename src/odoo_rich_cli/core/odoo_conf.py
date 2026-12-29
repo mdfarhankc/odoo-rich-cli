@@ -1,4 +1,5 @@
 import configparser
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,3 +60,8 @@ def _port(value: str) -> int:
         return int(value) if value else DEFAULT_HTTP_PORT
     except ValueError:
         return DEFAULT_HTTP_PORT
+
+
+def addons_dir(root: Path, value: str) -> Path:
+    """An addons_path entry as Odoo reads it: ~ and $VARS expanded, relative to the project."""
+    return root / os.path.expandvars(os.path.expanduser(value))

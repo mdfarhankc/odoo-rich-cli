@@ -1,7 +1,9 @@
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
+from odoo_rich_cli.core import operations
 from odoo_rich_cli.core.backend import (
     DOCKER_DOWN,
     DockerBackend,
@@ -11,6 +13,7 @@ from odoo_rich_cli.core.backend import (
 )
 from odoo_rich_cli.core.context import resolve_context
 from odoo_rich_cli.core.project import ProjectError, find_project, load_settings
+from odoo_rich_cli.core.runner import ShellResult
 
 
 def _docker_project(tmp_path: Path, extra: str = "") -> Path:
@@ -74,10 +77,10 @@ def test_docker_custom_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 @pytest.mark.parametrize(
     ("docker", "error"),
     [
-        ('[docker]\ncompose_files = ["a.yml"]\n', "needs 'service'"),
-        ('[docker]\nservice = "web"\nimage = "x"\n', "Unknown key"),
+        ('[docker]\ncompose_files = ["a.yml"]\n', "docker.service: is required"),
+        ('[docker]\nservice = "web"\nimage = "x"\n', "docker.image: unknown key"),
         ('[docker]\nservice = "web"\ncommand = []\n', "must not be empty"),
-        ('[docker]\nservice = "web"\ncommand = "odoo"\n', "list of strings"),
+        ('[docker]\nservice = "web"\ncommand = "odoo"\n', "docker.command: must be a list"),
         ('docker = "web"\n', "must be a table"),
     ],
 )
@@ -106,3 +109,29 @@ def test_docker_connection_errors_are_explained() -> None:
     assert explain_docker_failure(windows) == DOCKER_DOWN
     assert explain_docker_failure(linux) == DOCKER_DOWN
     assert explain_docker_failure('service "odoo" is not running') is None
+
+
+@pytest.mark.parametrize(("version", "native"), [(14, False), (15, False), (16, True), (19, True)])
+def test_safe_restore_uses_native_neutralize_from_16(
+    project: Path, version: int, native: bool
+) -> None:
+    ctx = resolve_context()
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_run(
+        c: object, payload: str, params: dict[str, object] | None = None, **_: object
+    ) -> ShellResult:
+        calls.append((payload, params or {}))
+        return ShellResult(True, "done")
+
+    backup = project / "b.zip"
+    backup.write_bytes(b"x")
+    with (
+        patch.object(type(ctx.backend), "odoo_version", return_value=version),
+        patch.object(operations, "run_script", side_effect=fake_run),
+    ):
+        result = operations.db_restore(ctx, "copy", backup, copy=True, neutralize=True)
+
+    assert result.success
+    assert calls[0][1]["neutralize"] is native
+    assert len(calls) == (1 if native else 2)  # 14/15: restore, then the legacy script

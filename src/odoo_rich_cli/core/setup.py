@@ -160,6 +160,7 @@ def _detect_local(root: Path, python_override: Path | None) -> Detection:
     database = _single_database(root, python, conf, notes) if python and conf else None
     lines.append(f'database = "{database}"' if database else '# database = "my_database"')
     lines.append('# custom_addons = ["custom"]   # folders `orc fmt` and `orc lint` may change')
+    lines += ["", "# [commands]", '# um = "module upgrade my_module"   # run it with: orc -C um']
     return Detection("\n".join(lines) + "\n", notes, odoo)
 
 
@@ -232,6 +233,7 @@ def _detect_docker(root: Path) -> Detection:
         notes.append(f"Docker: set 'service' by hand; candidates: {found}")
         lines.append('service = "odoo"   # the compose service running Odoo')
     lines.append('# command = ["/entrypoint.sh", "odoo"]   # default, for the official image')
+    lines += ["", "# [commands]", '# um = "module upgrade my_module"   # run it with: orc -C um']
     return Detection("\n".join(lines) + "\n", notes, None)
 
 

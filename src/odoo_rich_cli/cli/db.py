@@ -23,8 +23,8 @@ app = typer.Typer(
 )
 
 
-def default_backup_path(name: str) -> Path:
-    return Path(f"{name}-{datetime.now():%Y%m%d-%H%M%S}.zip").resolve()
+def default_backup_path(name: str, suffix: str = ".zip") -> Path:
+    return Path(f"{name}-{datetime.now():%Y%m%d-%H%M%S}{suffix}").resolve()
 
 
 @app.command("list")
@@ -50,18 +50,31 @@ def backup(
     name: Annotated[str, typer.Argument(help="Database to back up.")],
     output: Annotated[
         Path | None,
-        typer.Option("--output", "-o", help="Output zip (default: ./<name>-<timestamp>.zip)."),
+        typer.Option("--output", "-o", help="Output file (default: ./<name>-<timestamp>.zip)."),
     ] = None,
+    no_filestore: Annotated[
+        bool,
+        typer.Option(
+            "--no-filestore",
+            help="Database only, as a PostgreSQL .dump (no attachments; smaller and faster).",
+        ),
+    ] = False,
     config: ConfigOpt = None,
     database: DatabaseOpt = None,
 ) -> None:
-    """Back up a database (with filestore) to a zip file."""
+    """Back up a database with its filestore to a zip file."""
     c = resolve(ctx, config, database, need_db=False)
-    target = output.resolve() if output else default_backup_path(name)
+    suffix = ".dump" if no_filestore else ".zip"
+    target = output.resolve() if output else default_backup_path(name, suffix)
     if not target.parent.is_dir():
         ui.exit_with_error(f"Output directory does not exist: {target.parent}")
 
-    result = run_with_status("Backing up", c, lambda: ops.db_backup(c, name, target), target=name)
+    result = run_with_status(
+        "Backing up",
+        c,
+        lambda: ops.db_backup(c, name, target, filestore=not no_filestore),
+        target=name,
+    )
     finish(result)
 
 
@@ -69,21 +82,31 @@ def backup(
 def restore(
     ctx: typer.Context,
     name: Annotated[str, typer.Argument(help="Name of the database to create.")],
-    file: Annotated[Path, typer.Argument(help="Backup zip to restore.")],
+    file: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="Backup to restore (.zip or .dump).")
+    ],
     copy: Annotated[
         bool, typer.Option("--copy", help="Restore as a copy (new database UUID).")
+    ] = False,
+    safe: Annotated[
+        bool,
+        typer.Option(
+            "--safe",
+            help="Restore as a copy and neutralize it: no outgoing mail, crons or payments.",
+        ),
     ] = False,
     config: ConfigOpt = None,
     database: DatabaseOpt = None,
 ) -> None:
-    """Restore a database from a backup zip."""
-    if not file.is_file():
-        ui.exit_with_error(f"Backup file not found: {file}")
+    """Restore a database from a backup (.zip with filestore, or .dump)."""
     c = resolve(ctx, config, database, need_db=False)
 
     source = file.resolve()
     result = run_with_status(
-        "Restoring", c, lambda: ops.db_restore(c, name, source, copy=copy), target=name
+        "Restoring",
+        c,
+        lambda: ops.db_restore(c, name, source, copy=copy or safe, neutralize=safe),
+        target=name,
     )
     finish(result)
 

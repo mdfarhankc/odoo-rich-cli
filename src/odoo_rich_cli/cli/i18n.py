@@ -11,6 +11,7 @@ from odoo_rich_cli.cli._common import (
     resolve,
     run_with_status,
 )
+from odoo_rich_cli.cli._complete import complete_module
 from odoo_rich_cli.core import operations as ops
 from odoo_rich_cli.core.context import Context
 from odoo_rich_cli.core.i18n import (
@@ -68,7 +69,10 @@ def _module_dir(c: Context, module: str, odoo_path: str | None) -> Path | None:
 @app.command()
 def export(
     ctx: typer.Context,
-    modules: Annotated[list[str], typer.Argument(help="Installed modules to export.")],
+    modules: Annotated[
+        list[str],
+        typer.Argument(help="Installed modules to export.", autocompletion=complete_module),
+    ],
     lang: Annotated[
         str | None,
         typer.Option(
@@ -124,7 +128,9 @@ def export(
 @app.command("import")
 def import_file(
     ctx: typer.Context,
-    file: Annotated[Path, typer.Argument(help="A .po or .csv translation file.")],
+    file: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="A .po or .csv translation file.")
+    ],
     lang: Annotated[str, typer.Option("--lang", "-l", help="Language code (e.g. ar_001).")],
     overwrite: Annotated[
         bool, typer.Option("--overwrite", help="Replace existing translations.")
@@ -133,8 +139,6 @@ def import_file(
     database: DatabaseOpt = None,
 ) -> None:
     """Import a translation file into the database."""
-    if not file.is_file():
-        ui.exit_with_error(f"File not found: {file}")
     if file.suffix.lower() not in IMPORT_SUFFIXES:
         ui.exit_with_error(f"Use a {' or '.join(IMPORT_SUFFIXES)} file.")
     c = resolve(ctx, config, database)

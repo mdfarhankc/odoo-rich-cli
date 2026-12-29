@@ -1,3 +1,3 @@
-from odoo_rich_cli.cli import app
+from odoo_rich_cli.cli import entrypoint
 
-app(prog_name="orc")
+entrypoint()

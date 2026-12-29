@@ -7,6 +7,7 @@ import typer
 from rich.text import Text
 
 from odoo_rich_cli import ui
+from odoo_rich_cli.cli._complete import complete_module
 from odoo_rich_cli.core.backend import project_odoo_version
 from odoo_rich_cli.core.project import (
     MIN_ODOO_VERSION,
@@ -26,7 +27,10 @@ PYLINT_OCA_ONLY = "--disable=manifest-required-author,missing-readme"
 
 TargetsArg = Annotated[
     list[str] | None,
-    typer.Argument(help=f"Module names or paths (default: custom_addons from {PROJECT_FILE})."),
+    typer.Argument(
+        help=f"Module names or paths (default: custom_addons from {PROJECT_FILE}).",
+        autocompletion=complete_module,
+    ),
 ]
 
 PRE_COMMIT_TEMPLATE = """\
@@ -104,6 +108,8 @@ def init(
         Path | None,
         typer.Option(
             "--pre-commit",
+            exists=True,
+            file_okay=False,
             help="Also write ruff.toml and .pre-commit-config.yaml into this directory "
             "(the root of your custom addons repository).",
         ),
@@ -141,8 +147,6 @@ def init(
 
     if pre_commit is not None:
         repo = pre_commit.resolve()
-        if not repo.is_dir():
-            ui.exit_with_error(f"Directory does not exist: {repo}")
         if version is None:
             ui.show_warning("Odoo version unknown; pre-commit config assumes the oldest supported.")
         series = version or MIN_ODOO_VERSION

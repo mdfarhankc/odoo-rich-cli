@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from pathlib import Path
 
@@ -63,9 +64,9 @@ def test_missing_configured_odoo_bin(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("content", "error"),
     [
-        ('databse = "x"\n', "Unknown key"),
-        ("database = 5\n", "must be a non-empty string"),
-        ('database = ""\n', "must be a non-empty string"),
+        ('databse = "x"\n', "databse: unknown key"),
+        ("database = 5\n", "database: must be text in quotes"),
+        ('database = ""\n', "database: must not be empty"),
         ('custom_addons = "addons"\n', "must be a list"),
         ("this is not toml", "Invalid TOML"),
     ],
@@ -188,3 +189,29 @@ def test_database_required(project: Path) -> None:
     with pytest.raises(ProjectError, match="No database specified"):
         resolve_context()
     assert resolve_context(need_db=False).database == ""
+
+
+def test_every_settings_problem_is_reported_at_once(tmp_path: Path) -> None:
+    text = 'databse = "x"\npython = ""\n[docker]\ncompose_files = [1]\n'
+    with pytest.raises(ProjectError) as info:
+        load_settings(_write(tmp_path / ".orc.toml", text))
+    message = str(info.value)
+    for problem in (
+        "databse: unknown key",
+        "python: must be a non-empty path",
+        "docker.service: is required",
+        "docker.compose_files.0: must be a non-empty path",
+    ):
+        assert problem in message
+
+
+def test_help_does_not_load_pydantic() -> None:
+    # It costs about 120 ms; only commands that read settings should pay for it.
+    code = (
+        "import sys; sys.argv = ['orc', '--help']\n"
+        "from odoo_rich_cli.cli import entrypoint\n"
+        "try: entrypoint()\nexcept SystemExit: pass\n"
+        "print('LOADED' if 'pydantic' in sys.modules else 'LAZY')"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout
+    assert out.strip().endswith("LAZY")

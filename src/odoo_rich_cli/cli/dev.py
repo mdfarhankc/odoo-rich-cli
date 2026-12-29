@@ -1,6 +1,7 @@
+import json
 import keyword
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -10,9 +11,11 @@ from odoo_rich_cli.cli._common import (
     DatabaseOpt,
     exit_if_failed,
     finish,
+    port_in_use,
     resolve,
     run_with_status,
 )
+from odoo_rich_cli.cli._complete import complete_module
 from odoo_rich_cli.core import operations as ops
 from odoo_rich_cli.core.backend import DockerBackend
 from odoo_rich_cli.core.context import Context
@@ -65,7 +68,30 @@ def run(ctx: typer.Context, config: ConfigOpt = None, database: DatabaseOpt = No
             )
         _exit_with_code(_run(c.backend.serve_command(), c.backend.cwd))
         return
+    if c.conf is not None:
+        port = requested_port(ctx.args, c.conf.http_port)
+        if port is not None and port_in_use(port):
+            ui.exit_with_error(
+                f"Port {port} is in use (Odoo already running?). Stop it, or pass --http-port."
+            )
     _exit_with_code(_run_odoo(c, [*_conn_args(c), *ctx.args]))
+
+
+_PORT_FLAGS = ("-p", "--http-port", "--xmlrpc-port")
+_NO_SERVER_FLAGS = ("--no-http", "--stop-after-init")
+
+
+def requested_port(args: list[str], default: int) -> int | None:
+    """The HTTP port odoo-bin will bind for these arguments; None when it binds none."""
+    if any(arg in _NO_SERVER_FLAGS for arg in args):
+        return None
+    port = str(default)
+    for i, arg in enumerate(args):
+        if arg in _PORT_FLAGS and i + 1 < len(args):
+            port = args[i + 1]
+        elif "=" in arg and arg.split("=", 1)[0] in _PORT_FLAGS:
+            port = arg.split("=", 1)[1]
+    return int(port) if port.isdigit() else None
 
 
 def shell(ctx: typer.Context, config: ConfigOpt = None, database: DatabaseOpt = None) -> None:
@@ -76,23 +102,57 @@ def shell(ctx: typer.Context, config: ConfigOpt = None, database: DatabaseOpt = 
 
 def exec_script(
     ctx: typer.Context,
-    file: Annotated[Path, typer.Argument(help="Python file to run; `env` is available.")],
+    file: Annotated[
+        Path,
+        typer.Argument(exists=True, dir_okay=False, help="Python file to run; `env` is available."),
+    ],
+    param: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--param",
+            help="key=value, available to the script as params['key']. "
+            "JSON values (42, true, [1, 2]) are parsed; anything else stays text. Repeatable.",
+        ),
+    ] = None,
     config: ConfigOpt = None,
     database: DatabaseOpt = None,
 ) -> None:
     """Run a Python script inside odoo-bin shell. Set `_result` to report back."""
-    if not file.is_file():
-        ui.exit_with_error(f"File not found: {file}")
     source = file.read_text(encoding="utf-8")
+    try:
+        params = parse_params(param or [])
+    except ValueError as e:
+        ui.exit_with_error(str(e))
 
     c = resolve(ctx, config, database)
-    result = run_with_status("Running", c, lambda: ops.exec_file(c, source), target=file.name)
+    result = run_with_status(
+        "Running", c, lambda: ops.exec_file(c, source, params), target=file.name
+    )
     finish(result, show_traceback=True)
+
+
+def parse_params(items: list[str]) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        key = key.strip()
+        if not sep or not key:
+            raise ValueError(f"--param needs key=value, got '{item}'.")
+        if key in params:
+            raise ValueError(f"--param '{key}' given twice.")
+        try:
+            params[key] = json.loads(value)
+        except json.JSONDecodeError:
+            params[key] = value
+    return params
 
 
 def test(
     ctx: typer.Context,
-    modules: Annotated[list[str], typer.Argument(help="Modules whose tests to run.")],
+    modules: Annotated[
+        list[str],
+        typer.Argument(help="Modules whose tests to run.", autocompletion=complete_module),
+    ],
     tags: Annotated[
         str | None, typer.Option("--tags", help="Value for odoo-bin --test-tags.")
     ] = None,
@@ -139,7 +199,9 @@ def test(
 
 def scaffold(
     name: Annotated[str, typer.Argument(help="Technical name of the new module.")],
-    path: Annotated[Path, typer.Option("--path", "-p", help="Parent directory.")] = Path("."),
+    path: Annotated[
+        Path, typer.Option("--path", "-p", exists=True, file_okay=False, help="Parent directory.")
+    ] = Path("."),
     template: Annotated[
         str | None, typer.Option("--template", "-t", help="odoo-bin scaffold template.")
     ] = None,
@@ -151,8 +213,6 @@ def scaffold(
             "not starting with a digit."
         )
     dest = path.resolve()
-    if not dest.is_dir():
-        ui.exit_with_error(f"Directory does not exist: {dest}")
     if (dest / name).exists():
         ui.exit_with_error(f"Already exists: {dest / name}")
 

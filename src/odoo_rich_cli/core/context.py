@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from odoo_rich_cli.core.backend import Backend, DockerBackend, LocalBackend
@@ -58,7 +58,7 @@ def _docker_context(project: Project, config: str | None, database: str | None) 
     assert docker is not None
     if config:
         # In Docker mode -c names the config file inside the container.
-        docker = replace(docker, config=config)
+        docker = docker.model_copy(update={"config": config})
     # No database requirement here: the container's own odoo.conf may set db_name, and
     # the shell wrapper reports a missing database clearly.
     db = database or project.settings.database or ""

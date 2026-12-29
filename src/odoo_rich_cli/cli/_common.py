@@ -1,3 +1,4 @@
+import socket
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
@@ -62,3 +63,12 @@ def finish(result: ShellResult, *, show_traceback: bool = False) -> None:
 def exit_if_failed(result: ShellResult) -> None:
     if not result.success:
         finish(result)
+
+
+def port_in_use(port: int) -> bool:
+    """True when something on this machine accepts connections on `port`."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False

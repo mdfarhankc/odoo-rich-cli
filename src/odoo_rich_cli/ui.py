@@ -58,6 +58,10 @@ def show_failure(message: str) -> None:
     err_console.print(Text.assemble(("Error: ", "bold red"), message))
 
 
+def show_note(message: str) -> None:
+    err_console.print(Text(message, style="dim"))
+
+
 def show_warning(message: str) -> None:
     err_console.print(Text.assemble(("Warning: ", "yellow"), message))
 
@@ -125,6 +129,21 @@ def render_module_list(data: list[dict[str, Any]], message: str) -> None:
             )
         console.print(table)
     _summary(message)
+
+
+def render_outdated(data: list[dict[str, Any]], message: str) -> None:
+    if data:
+        table = _table("Module", "Installed", "On disk")
+        for row in data:
+            table.add_row(
+                _text(row.get("name")),
+                _text(row.get("installed")),
+                _text(row.get("available"), "green"),
+            )
+        console.print(table)
+        _summary(f"{message} Upgrade them with: orc module upgrade --outdated")
+        return
+    _summary("All installed modules are up to date.")
 
 
 def render_cron_list(data: list[dict[str, Any]], message: str) -> None:
